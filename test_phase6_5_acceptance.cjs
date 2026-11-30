@@ -652,6 +652,9 @@ async function run() {
         let delayedEndedAfterStopOk = false;
         let delayedMetadataAfterStopOk = false;
         let deferredPlayAfterStopOk = false;
+        let autoplayLoadedmetadataDurationOk = false;
+        let autoplayCanplayPreservesPlaybackOk = false;
+        let nonAutoplayUserPlayBeforeCanplayOk = false;
 
         try {
           if (audioEl) {
@@ -786,6 +789,72 @@ async function run() {
               loadedEl.play = savedPlay;
             }
           }
+
+          // 8e & 8f. Normal autoplay followed by loadedmetadata (duration populated) and canplay (active playback not changed to paused)
+          {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, true);
+            const autoEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (autoEl) {
+              const origDurDesc = Object.getOwnPropertyDescriptor(autoEl, 'duration');
+              const origPausedDesc = Object.getOwnPropertyDescriptor(autoEl, 'paused');
+              try {
+                Object.defineProperty(autoEl, 'duration', { value: 42.5, configurable: true });
+                autoEl.dispatchEvent(new Event('loadedmetadata'));
+                await new Promise(r => setTimeout(r, 50));
+                const stAfterMeta = window.__SERVICES__.quranAudioService.getState();
+                autoplayLoadedmetadataDurationOk =
+                  stAfterMeta.duration === 42.5 &&
+                  (stAfterMeta.status === 'loading' || stAfterMeta.status === 'playing');
+
+                Object.defineProperty(autoEl, 'paused', { value: false, configurable: true });
+                autoEl.dispatchEvent(new Event('playing'));
+                await new Promise(r => setTimeout(r, 50));
+                autoEl.dispatchEvent(new Event('canplay'));
+                await new Promise(r => setTimeout(r, 50));
+                const stAfterCanplay = window.__SERVICES__.quranAudioService.getState();
+                autoplayCanplayPreservesPlaybackOk =
+                  stAfterCanplay.status === 'playing' &&
+                  stAfterCanplay.duration === 42.5;
+              } finally {
+                if (origDurDesc) Object.defineProperty(autoEl, 'duration', origDurDesc);
+                else delete autoEl.duration;
+                if (origPausedDesc) Object.defineProperty(autoEl, 'paused', origPausedDesc);
+                else delete autoEl.paused;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 8g. Non-autoplay loading followed by user Play before canplay (playback not cancelled)
+          {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const nonAutoEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (nonAutoEl && freshPlayBtn) {
+              const savedPlay = nonAutoEl.play;
+              const origDurDesc = Object.getOwnPropertyDescriptor(nonAutoEl, 'duration');
+              try {
+                let resolveUserPlay;
+                nonAutoEl.play = () => new Promise((res) => { resolveUserPlay = res; });
+                Object.defineProperty(nonAutoEl, 'duration', { value: 19.25, configurable: true });
+                freshPlayBtn.click();
+                nonAutoEl.dispatchEvent(new Event('loadedmetadata'));
+                nonAutoEl.dispatchEvent(new Event('canplay'));
+                await new Promise(r => setTimeout(r, 80));
+                const stBeforeResolve = window.__SERVICES__.quranAudioService.getState();
+                nonAutoplayUserPlayBeforeCanplayOk =
+                  stBeforeResolve.status === 'loading' &&
+                  stBeforeResolve.duration === 19.25;
+                if (resolveUserPlay) resolveUserPlay();
+              } finally {
+                nonAutoEl.play = savedPlay;
+                if (origDurDesc) Object.defineProperty(nonAutoEl, 'duration', origDurDesc);
+                else delete nonAutoEl.duration;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
         } finally {
           if (audioEl) {
             for (const [evName, handler] of Object.entries(eventHandlers)) {
@@ -825,6 +894,9 @@ async function run() {
           delayedEndedAfterStopOk,
           delayedMetadataAfterStopOk,
           deferredPlayAfterStopOk,
+          autoplayLoadedmetadataDurationOk,
+          autoplayCanplayPreservesPlaybackOk,
+          nonAutoplayUserPlayBeforeCanplayOk,
           diagnostics: {
             failureCategory,
             statusAfterNextAyah,
@@ -866,6 +938,9 @@ async function run() {
     assert(quranControlsTest?.delayedEndedAfterStopOk, 'Play -> Stop -> delayed ended event keeps service idle with no Ayah advance');
     assert(quranControlsTest?.delayedMetadataAfterStopOk, 'Load without autoplay -> Stop -> delayed loadedmetadata/canplay keeps service idle');
     assert(quranControlsTest?.deferredPlayAfterStopOk, 'Deferred play() promise resolving after Stop keeps service idle and audio paused');
+    assert(quranControlsTest?.autoplayLoadedmetadataDurationOk, 'Normal autoplay followed by loadedmetadata populates duration');
+    assert(quranControlsTest?.autoplayCanplayPreservesPlaybackOk, 'Normal autoplay followed by canplay preserves active playback status');
+    assert(quranControlsTest?.nonAutoplayUserPlayBeforeCanplayOk, 'Non-autoplay load followed by user Play before canplay does not cancel playback');
 
     // =========================================================================
     // PART C: COMPLETE AUDIO MUTUAL-EXCLUSION (A, B, C, D) & VIEW ALL MODAL
