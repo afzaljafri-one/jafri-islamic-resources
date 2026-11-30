@@ -7,7 +7,7 @@
 - **Feature Branch:** `phase-6-5-1-ui-polish`
 - **Implementation Commit:** `aa87dc15f5cd2ee7318d4442a352e69cd300555d`
 - **Playback Verification Commit:** `cea345716d16709de96c781b29c433500a04b579`
-- **Local Verification Status:** **COMPLETE — 77/77 Phase 6.5.1, 124/124 Phase 6.5, 74/74 Phase 6.4 PWA, 94/94 Phase 6.3.5.5**
+- **Local Verification Status:** **COMPLETE — 71/71 Phase 6.5.1, 124/124 Phase 6.5, 74/74 Phase 6.4 PWA, 94/94 Phase 6.3.5.5**
 
 ---
 
@@ -85,7 +85,7 @@ All commands below were reported as independently executed on `phase-6-5-1-ui-po
 |---|---|---|
 | TypeScript Check | `npx tsc -b` | **PASSED — 0 errors** |
 | Vite Production Build | `VITE_BASE_PATH='/jafri-islamic-resources/' npx vite build` | **PASSED — sw.js generated with 32 assets** |
-| Phase 6.5.1 Acceptance | `node --experimental-websocket test_phase6_5_1_acceptance.cjs` | **77/77 PASSED** |
+| Phase 6.5.1 Acceptance | `node --experimental-websocket test_phase6_5_1_acceptance.cjs` | **71/71 PASSED** |
 | Phase 6.5 Acceptance | `node --experimental-websocket test_phase6_5_acceptance.cjs` | **124/124 PASSED** |
 | Phase 6.4 PWA Regression | `test_phase6_4_pwa_acceptance.cjs` | **74/74 PASSED** |
 | Phase 6.3.5.5 Rights/Content | `test_phase6_3_5_5_acceptance.cjs` | **94/94 PASSED** |
@@ -194,7 +194,7 @@ Validated commit:
 | Phase 6.3.5.5 Acceptance | PASSED |
 | Phase 6.4 PWA Acceptance | PASSED — 74/74 |
 | Phase 6.5 Unified Reader & Player | PASSED — 124/124 |
-| Phase 6.5.1 UI Polish & Recording Titles | PASSED — 77/77 |
+| Phase 6.5.1 UI Polish & Recording Titles | PASSED — 71/71 (Path 2 Primary Matches exercised on Jainism Bhaktāmara Stōtra [2 matches], N/A on single-match traditions; Path 4 View All exercised on 6 traditions [>3 recordings], N/A on Judaism [3 recordings]) |
 | Phase 6.5.1 Visual Evidence Upload | PASSED |
 | GitHub Pages Build Artifact Upload | PASSED |
 | Production Deployment Job | SKIPPED |

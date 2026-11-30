@@ -422,6 +422,13 @@ async function run() {
 
     // 2. Standardized Recording Titles Across All 7 Traditions (4-Path Exact ID Verification)
     const expectedByIdJson = JSON.stringify(Object.fromEntries(registryEntries.map((e) => [e.id, e.displayTitle])));
+    const expectedCanonicalByIdJson = JSON.stringify(
+      Object.fromEntries(registryEntries.map((e) => [e.id, catById.get(e.id)?.requirementTitle || '']))
+    );
+    const expectedLangByIdJson = JSON.stringify(
+      Object.fromEntries(registryEntries.map((e) => [e.id, e.languageLabel || catById.get(e.id)?.language || '']))
+    );
+    const traditionsWithViewAll = new Set(['islam', 'hinduism', 'christianity', 'buddhism', 'sikhism', 'jainism']);
 
     for (const rel of TRADITIONS) {
       console.log(`\n▶ [RECORDING TITLES (4 PATHS) — ${rel.toUpperCase()}]`);
@@ -434,6 +441,21 @@ async function run() {
           const panel = document.querySelector('[data-testid="sacred-audio-reading-panel"]');
           if (!panel) return { hasPanel: false };
           const expectedById = ${expectedByIdJson};
+          const expectedCanonicalById = ${expectedCanonicalByIdJson};
+          const expectedLangById = ${expectedLangByIdJson};
+
+          const verifyItem = (id, title, canonicalText, artistText) => {
+            if (!id || !title || expectedById[id] !== title) return false;
+            const canon = expectedCanonicalById[id] || '';
+            const lang = expectedLangById[id] || '';
+            if (canon && canon !== title) {
+              if (!canonicalText || !canonicalText.includes(canon) || (lang && !canonicalText.includes(lang))) {
+                return false;
+              }
+            }
+            if (!artistText || artistText === title) return false;
+            return true;
+          };
 
           // Activate a recommended item if active-track-title is not initially shown (e.g. Islam Quran default / Christianity Genesis 1)
           if (!panel.querySelector('[data-testid="active-track-title"]')) {
@@ -444,42 +466,75 @@ async function run() {
             }
           }
 
-          // Path 1: Active recording (matched by exact data-req-id)
+          // Path 1: Active recording (matched by exact data-req-id + canonical secondary + language + separate attribution)
           const activeEl = panel.querySelector('[data-testid="active-track-title"]');
           const activeReqId = activeEl?.getAttribute('data-req-id') || '';
           const activeTitle = activeEl?.textContent?.trim() || '';
           const activeCanonical = panel.querySelector('[data-testid="active-track-canonical-title"]')?.textContent?.trim() || '';
           const activeArtist = panel.querySelector('[data-testid="active-track-artist"]')?.textContent?.trim() || '';
-          const activeMatchesId = Boolean(activeReqId && expectedById[activeReqId] === activeTitle);
+          const activeMatchesId = verifyItem(activeReqId, activeTitle, activeCanonical, activeArtist);
           const activeNoDuplicate = !activeCanonical || !activeCanonical.startsWith(activeTitle + ' ·');
-          const activeHasLang = Boolean(activeCanonical);
 
-          // Path 2: Primary matches (matched by exact data-req-id)
-          const primaryEls = Array.from(panel.querySelectorAll('[data-testid="primary-match-title"]'));
-          const primaryItems = primaryEls.map(el => ({ id: el.getAttribute('data-req-id') || '', title: el.textContent?.trim() || '' }));
-          const primaryOk = primaryItems.every(it => it.id && it.title.length > 0 && expectedById[it.id] === it.title);
-
-          // Path 3: Recommended recordings (matched by exact data-req-id)
+          // Path 3: Recommended recordings (non-empty on all 7 traditions)
           const recEls = Array.from(panel.querySelectorAll('[data-testid="recommended-track-title"]'));
-          const recItems = recEls.map(el => ({ id: el.getAttribute('data-req-id') || '', title: el.textContent?.trim() || '' }));
-          const recOk = recItems.every(it => it.id && it.title.length > 0 && expectedById[it.id] === it.title);
+          const recItems = recEls.map(el => {
+            const card = el.parentElement;
+            return {
+              id: el.getAttribute('data-req-id') || '',
+              title: el.textContent?.trim() || '',
+              canonical: card?.querySelector('[data-testid="recommended-track-canonical-title"]')?.textContent?.trim() || '',
+              artist: card?.lastElementChild?.textContent?.trim() || '',
+            };
+          });
+          const recOk = recItems.length > 0 && recItems.every(it => verifyItem(it.id, it.title, it.canonical, it.artist));
 
-          // Path 4: View All recordings modal (matched by exact data-req-id)
-          let modalChecked = true;
-          let modalTitlesCount = 0;
+          // Path 4: View All recordings modal
           const viewAllBtn = panel.querySelector('[data-testid="view-all-recordings-btn"]');
+          let hasViewAllBtn = Boolean(viewAllBtn);
+          let modalTitlesCount = 0;
+          let modalOk = false;
           if (viewAllBtn) {
             viewAllBtn.click();
             await new Promise(r => setTimeout(r, 300));
             const modal = document.querySelector('[data-testid="all-recordings-modal"]');
             const modalEls = modal ? Array.from(modal.querySelectorAll('[data-testid="modal-track-title"]')) : [];
             modalTitlesCount = modalEls.length;
-            const modalItems = modalEls.map(el => ({ id: el.getAttribute('data-req-id') || '', title: el.textContent?.trim() || '' }));
-            const modalOk = modalTitlesCount > 0 && modalItems.every(it => it.id && it.title.length > 0 && expectedById[it.id] === it.title);
-            modalChecked = Boolean(modal) && modalOk;
+            const modalItems = modalEls.map(el => {
+              const card = el.parentElement;
+              return {
+                id: el.getAttribute('data-req-id') || '',
+                title: el.textContent?.trim() || '',
+                canonical: card?.querySelector('[data-testid="modal-track-canonical-title"]')?.textContent?.trim() || '',
+                artist: card?.lastElementChild?.textContent?.trim() || '',
+              };
+            });
+            modalOk = Boolean(modal) && modalTitlesCount > 0 && modalItems.every(it => verifyItem(it.id, it.title, it.canonical, it.artist));
             const closeBtn = document.querySelector('[data-testid="close-all-recordings-modal"]');
             if (closeBtn) closeBtn.click();
             await new Promise(r => setTimeout(r, 200));
+          }
+
+          // Path 2: Primary matches (on Jainism, select Bhaktamara Stotra which has 2 collection matches)
+          let primaryCount = 0;
+          let primaryOk = false;
+          if ('${rel}' === 'jainism') {
+            const bhakBtn = Array.from(document.querySelectorAll('button')).find(b => /Bhakt/i.test(b.textContent || ''));
+            if (bhakBtn) {
+              bhakBtn.click();
+              await new Promise(r => setTimeout(r, 450));
+            }
+            const primaryEls = Array.from(panel.querySelectorAll('[data-testid="primary-match-title"]'));
+            const primaryItems = primaryEls.map(el => {
+              const card = el.parentElement;
+              return {
+                id: el.getAttribute('data-req-id') || '',
+                title: el.textContent?.trim() || '',
+                canonical: card?.querySelector('[data-testid="primary-match-canonical-title"]')?.textContent?.trim() || '',
+                artist: card?.lastElementChild?.textContent?.trim() || '',
+              };
+            });
+            primaryCount = primaryItems.length;
+            primaryOk = primaryCount >= 2 && primaryItems.every(it => verifyItem(it.id, it.title, it.canonical, it.artist));
           }
 
           if (window.__SERVICES__?.unifiedSacredAudioService) {
@@ -494,23 +549,31 @@ async function run() {
             activeArtist,
             activeMatchesId,
             activeNoDuplicate,
-            activeHasLang,
-            primaryCount: primaryItems.length,
+            primaryCount,
             primaryOk,
             recCount: recItems.length,
             recOk,
-            modalChecked,
+            hasViewAllBtn,
+            modalOk,
             modalTitlesCount,
             desktopOverflow: document.documentElement.scrollWidth > 1280,
           };
         })()
       `);
 
-      assert(titleCheck?.hasPanel && Boolean(titleCheck?.activeTitle) && titleCheck?.activeMatchesId, `${rel} [Path 1 Active]: ${titleCheck?.activeReqId} -> "${titleCheck?.activeTitle}" matches registry by ID`);
-      assert(titleCheck?.activeNoDuplicate && titleCheck?.activeHasLang && Boolean(titleCheck?.activeArtist), `${rel} [Path 1 Active]: Canonical secondary/lang ("${titleCheck?.activeCanonical}") & separate attribution ("${titleCheck?.activeArtist}")`);
-      assert(titleCheck?.primaryOk, `${rel} [Path 2 Primary Matches]: ${titleCheck?.primaryCount} titles verified by exact ID`);
-      assert(titleCheck?.recOk && titleCheck?.recCount > 0, `${rel} [Path 3 Recommended]: ${titleCheck?.recCount} titles verified by exact ID`);
-      assert(titleCheck?.modalChecked, `${rel} [Path 4 View All Modal]: ${titleCheck?.modalTitlesCount} titles verified by exact ID`);
+      assert(titleCheck?.hasPanel && Boolean(titleCheck?.activeTitle) && titleCheck?.activeMatchesId, `${rel} [Path 1 Active]: ${titleCheck?.activeReqId} -> "${titleCheck?.activeTitle}" matches registry by ID with canonical/lang`);
+      assert(titleCheck?.activeNoDuplicate && Boolean(titleCheck?.activeArtist), `${rel} [Path 1 Active]: Non-duplicate canonical ("${titleCheck?.activeCanonical}") & separate attribution ("${titleCheck?.activeArtist}")`);
+      if (rel === 'jainism') {
+        assert(titleCheck?.primaryOk && titleCheck?.primaryCount >= 2, `${rel} [Path 2 Primary Matches]: ${titleCheck?.primaryCount} titles verified by exact ID, canonical/lang, and attribution`);
+      } else {
+        console.log(`  ℹ [N/A] ${rel} [Path 2 Primary Matches]: Not Applicable (0–1 primary matches on reading; >=2 required to render list)`);
+      }
+      assert(titleCheck?.recOk && titleCheck?.recCount > 0, `${rel} [Path 3 Recommended]: ${titleCheck?.recCount} titles verified by exact ID, canonical/lang, and attribution`);
+      if (traditionsWithViewAll.has(rel)) {
+        assert(titleCheck?.hasViewAllBtn && titleCheck?.modalOk && titleCheck?.modalTitlesCount > 0, `${rel} [Path 4 View All Modal]: ${titleCheck?.modalTitlesCount} titles verified by exact ID, canonical/lang, and attribution`);
+      } else {
+        assert(!titleCheck?.hasViewAllBtn, `${rel} [Path 4 View All Modal]: Intentionally absent (3 total playable recordings <= 3 threshold; N/A)`);
+      }
       assert(!titleCheck?.desktopOverflow, `${rel}: Zero desktop horizontal overflow`);
 
       await capture(`p651_${rel}_titles_desktop.png`);
