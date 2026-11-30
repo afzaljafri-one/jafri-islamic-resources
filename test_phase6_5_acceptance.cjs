@@ -657,6 +657,8 @@ async function run() {
         let nonAutoplayUserPlayBeforeCanplayOk = false;
         let delayedErrorAfterStopOk = false;
         let activePlaybackErrorSetsErrorOk = false;
+        let playStopReplayDelayedEndedOk = false;
+        let naturalEndedAdvancesOnceOk = false;
 
         try {
           if (audioEl) {
@@ -896,6 +898,91 @@ async function run() {
             if (freshStopBtn) freshStopBtn.click();
             await new Promise(r => setTimeout(r, 100));
           }
+
+          // 8j. Play -> Stop -> immediately Play again -> delayed ended event from previous playback
+          if (freshPlayBtn && freshStopBtn) {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const replayEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (replayEl) {
+              const savedPlay = replayEl.play;
+              const origPausedDesc = Object.getOwnPropertyDescriptor(replayEl, 'paused');
+              try {
+                replayEl.play = () => Promise.resolve();
+                // 1. Initial Play
+                freshPlayBtn.click();
+                const trackUrlBeforeStop = window.__SERVICES__.quranAudioService.getState().activeAudioUrl;
+                // 2. Stop
+                freshStopBtn.click();
+                // 3. Immediately Play again (reuses same audio element)
+                freshPlayBtn.click();
+                // 4a. Delayed ended while Replay is loading
+                replayEl.dispatchEvent(new Event('ended'));
+                await new Promise(r => setTimeout(r, 50));
+                const stDuringLoading = window.__SERVICES__.quranAudioService.getState();
+                // 4b. Delayed ended after Replay enters playing (ended is still false)
+                Object.defineProperty(replayEl, 'paused', { value: false, configurable: true });
+                replayEl.dispatchEvent(new Event('playing'));
+                replayEl.dispatchEvent(new Event('ended'));
+                await new Promise(r => setTimeout(r, 50));
+                const stDuringPlaying = window.__SERVICES__.quranAudioService.getState();
+
+                playStopReplayDelayedEndedOk =
+                  stDuringLoading.currentAyahNumber === ayahBeforeEnded &&
+                  stDuringLoading.activeAudioUrl === trackUrlBeforeStop &&
+                  stDuringPlaying.currentAyahNumber === ayahBeforeEnded &&
+                  stDuringPlaying.activeAudioUrl === trackUrlBeforeStop &&
+                  stDuringPlaying.status === 'playing' &&
+                  window.__SERVICES__.quranAudioService.getAudioElement() === replayEl;
+              } finally {
+                replayEl.play = savedPlay;
+                if (origPausedDesc) Object.defineProperty(replayEl, 'paused', origPausedDesc);
+                else delete replayEl.paused;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 8k. Genuine natural ended event advances to the next Ayah exactly once
+          {
+            if (!window.__SERVICES__.quranAudioService.getState().autoAdvance) {
+              window.__SERVICES__.quranAudioService.setAutoAdvance(true);
+            }
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const natEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (natEl && freshPlayBtn) {
+              const savedPlay = natEl.play;
+              const origPausedDesc = Object.getOwnPropertyDescriptor(natEl, 'paused');
+              const origEndedDesc = Object.getOwnPropertyDescriptor(natEl, 'ended');
+              try {
+                natEl.play = () => Promise.resolve();
+                freshPlayBtn.click();
+                Object.defineProperty(natEl, 'paused', { value: false, configurable: true });
+                natEl.dispatchEvent(new Event('playing'));
+                await new Promise(r => setTimeout(r, 40));
+
+                // Genuine natural end sets audio.ended = true
+                Object.defineProperty(natEl, 'ended', { value: true, configurable: true });
+                natEl.dispatchEvent(new Event('ended'));
+                // Duplicate ended on same old element must not advance twice
+                natEl.dispatchEvent(new Event('ended'));
+                await new Promise(r => setTimeout(r, 80));
+
+                const stAfterNatEnd = window.__SERVICES__.quranAudioService.getState();
+                naturalEndedAdvancesOnceOk =
+                  stAfterNatEnd.currentAyahNumber === ayahBeforeEnded + 1 &&
+                  window.__SERVICES__.quranAudioService.getAudioElement() !== natEl;
+              } finally {
+                natEl.play = savedPlay;
+                if (origPausedDesc) Object.defineProperty(natEl, 'paused', origPausedDesc);
+                else delete natEl.paused;
+                if (origEndedDesc) Object.defineProperty(natEl, 'ended', origEndedDesc);
+                else delete natEl.ended;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
         } finally {
           if (audioEl) {
             for (const [evName, handler] of Object.entries(eventHandlers)) {
@@ -940,6 +1027,8 @@ async function run() {
           nonAutoplayUserPlayBeforeCanplayOk,
           delayedErrorAfterStopOk,
           activePlaybackErrorSetsErrorOk,
+          playStopReplayDelayedEndedOk,
+          naturalEndedAdvancesOnceOk,
           diagnostics: {
             failureCategory,
             statusAfterNextAyah,
@@ -986,6 +1075,8 @@ async function run() {
     assert(quranControlsTest?.nonAutoplayUserPlayBeforeCanplayOk, 'Non-autoplay load followed by user Play before canplay does not cancel playback');
     assert(quranControlsTest?.delayedErrorAfterStopOk, 'Play -> Stop -> delayed error event keeps service idle, audio paused, and currentTime zero');
     assert(quranControlsTest?.activePlaybackErrorSetsErrorOk, 'Genuine audio error during active playback sets error status');
+    assert(quranControlsTest?.playStopReplayDelayedEndedOk, 'Play -> Stop -> Replay -> delayed ended keeps current Ayah, track, and active playback');
+    assert(quranControlsTest?.naturalEndedAdvancesOnceOk, 'Genuine natural ended event advances to next Ayah exactly once');
 
     // =========================================================================
     // PART C: COMPLETE AUDIO MUTUAL-EXCLUSION (A, B, C, D) & VIEW ALL MODAL

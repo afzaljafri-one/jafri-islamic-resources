@@ -231,9 +231,8 @@ export class QuranAudioService {
       if (
         this.audio !== audio ||
         this.audioGenerationId !== audioGeneration ||
-        this.state.status === 'idle' ||
-        this.state.status === 'paused' ||
-        this.state.status === 'error'
+        this.state.status !== 'playing' ||
+        !audio.ended
       ) {
         return;
       }
