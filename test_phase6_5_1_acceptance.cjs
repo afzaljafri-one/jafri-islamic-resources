@@ -429,8 +429,15 @@ async function run() {
       Object.fromEntries(registryEntries.map((e) => [e.id, e.languageLabel || catById.get(e.id)?.language || '']))
     );
     const traditionsWithViewAll = new Set(['islam', 'hinduism', 'christianity', 'buddhism', 'sikhism', 'jainism']);
+    const expectedModalIdsByTrad = {};
+    for (const rel of TRADITIONS) {
+      expectedModalIdsByTrad[rel] = catEntries
+        .filter((e) => e.tradition === rel && (ytIds.has(e.id) || (locIds.has(e.id) && e.isPlayable)))
+        .map((e) => e.id);
+    }
 
     for (const rel of TRADITIONS) {
+      const expectedModalIdsJson = JSON.stringify(expectedModalIdsByTrad[rel]);
       console.log(`\n▶ [RECORDING TITLES (4 PATHS) — ${rel.toUpperCase()}]`);
       await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
       await send('Page.navigate', { url: `${BASE_URL}?religion=${rel}` }, sessionId);
@@ -488,12 +495,17 @@ async function run() {
           });
           const recOk = recItems.length > 0 && recItems.every(it => verifyItem(it.id, it.title, it.canonical, it.artist));
 
-          // Path 4: View All recordings modal
+          // Path 4: View All recordings modal (complete set derived independently from canonical catalogue)
           const viewAllBtn = panel.querySelector('[data-testid="view-all-recordings-btn"]');
           let hasViewAllBtn = Boolean(viewAllBtn);
           let modalTitlesCount = 0;
           let modalOk = false;
+          let modalMissingIds = [];
+          let modalExtraIds = [];
+          let modalDuplicateCount = 0;
           if (viewAllBtn) {
+            const expectedModalIds = ${expectedModalIdsJson};
+            const expectedModalSet = new Set(expectedModalIds);
             viewAllBtn.click();
             await new Promise(r => setTimeout(r, 300));
             const modal = document.querySelector('[data-testid="all-recordings-modal"]');
@@ -508,7 +520,19 @@ async function run() {
                 artist: card?.lastElementChild?.textContent?.trim() || '',
               };
             });
-            modalOk = Boolean(modal) && modalTitlesCount > 0 && modalItems.every(it => verifyItem(it.id, it.title, it.canonical, it.artist));
+            const modalIds = modalItems.map(it => it.id);
+            const modalIdSet = new Set(modalIds);
+            modalDuplicateCount = modalIds.length - modalIdSet.size;
+            modalMissingIds = expectedModalIds.filter(id => !modalIdSet.has(id));
+            modalExtraIds = modalIds.filter(id => !expectedModalSet.has(id));
+            const allValidTitles = modalItems.every(it => verifyItem(it.id, it.title, it.canonical, it.artist));
+            modalOk =
+              Boolean(modal) &&
+              modalTitlesCount === expectedModalIds.length &&
+              modalDuplicateCount === 0 &&
+              modalMissingIds.length === 0 &&
+              modalExtraIds.length === 0 &&
+              allValidTitles;
             const closeBtn = document.querySelector('[data-testid="close-all-recordings-modal"]');
             if (closeBtn) closeBtn.click();
             await new Promise(r => setTimeout(r, 200));
@@ -556,6 +580,9 @@ async function run() {
             hasViewAllBtn,
             modalOk,
             modalTitlesCount,
+            modalDuplicateCount,
+            modalMissingIds,
+            modalExtraIds,
             desktopOverflow: document.documentElement.scrollWidth > 1280,
           };
         })()
@@ -570,7 +597,7 @@ async function run() {
       }
       assert(titleCheck?.recOk && titleCheck?.recCount > 0, `${rel} [Path 3 Recommended]: ${titleCheck?.recCount} titles verified by exact ID, canonical/lang, and attribution`);
       if (traditionsWithViewAll.has(rel)) {
-        assert(titleCheck?.hasViewAllBtn && titleCheck?.modalOk && titleCheck?.modalTitlesCount > 0, `${rel} [Path 4 View All Modal]: ${titleCheck?.modalTitlesCount} titles verified by exact ID, canonical/lang, and attribution`);
+        assert(titleCheck?.hasViewAllBtn && titleCheck?.modalOk && titleCheck?.modalTitlesCount > 0, `${rel} [Path 4 View All Modal]: complete set ${titleCheck?.modalTitlesCount}/${expectedModalIdsByTrad[rel].length} unique IDs verified (dups=${titleCheck?.modalDuplicateCount}, missing=${JSON.stringify(titleCheck?.modalMissingIds)}, extra=${JSON.stringify(titleCheck?.modalExtraIds)})`);
       } else {
         assert(!titleCheck?.hasViewAllBtn, `${rel} [Path 4 View All Modal]: Intentionally absent (3 total playable recordings <= 3 threshold; N/A)`);
       }

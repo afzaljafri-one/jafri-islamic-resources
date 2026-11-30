@@ -16,6 +16,7 @@ export class QuranAudioService {
   private audio: HTMLAudioElement | null = null;
   private provider: AudioProvider = everyAyahProvider;
   private listeners: Set<(state: AudioPlayerState) => void> = new Set();
+  private playbackSessionId = 0;
 
   private state: AudioPlayerState = {
     status: 'idle',
@@ -104,6 +105,7 @@ export class QuranAudioService {
   // Core Audio Element Management (Guaranteed Single Instance)
   // --------------------------------------------------------------------------
   private setupAudioElement(url: string, autoPlay: boolean = true) {
+    this.playbackSessionId++;
     // Teardown previous audio element cleanly to prevent memory leaks and overlapping streams
     if (this.audio) {
       this.audio.pause();
@@ -167,12 +169,12 @@ export class QuranAudioService {
     };
 
     audio.onplay = () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || audio.paused || this.state.status === 'idle' || this.state.status === 'paused') return;
       this.updateState({ status: 'playing', errorMessage: null });
     };
 
     audio.onplaying = () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || audio.paused || this.state.status === 'idle' || this.state.status === 'paused') return;
       this.updateState({ status: 'playing' });
     };
 
@@ -188,7 +190,7 @@ export class QuranAudioService {
     };
 
     audio.ontimeupdate = () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || audio.paused || this.state.status === 'idle') return;
       this.updateState({
         currentTime: audio.currentTime,
         duration: isNaN(audio.duration) ? this.state.duration : audio.duration,
@@ -217,6 +219,7 @@ export class QuranAudioService {
   private executePlay() {
     if (!this.audio) return;
     const targetAudio = this.audio;
+    const session = ++this.playbackSessionId;
     if (this.state.status !== 'playing') {
       this.updateState({ status: 'loading', errorMessage: null });
     }
@@ -224,11 +227,19 @@ export class QuranAudioService {
     if (playPromise !== undefined) {
       playPromise
         .then(() => {
-          if (this.audio !== targetAudio || targetAudio.paused) return;
+          if (
+            this.playbackSessionId !== session ||
+            this.audio !== targetAudio ||
+            targetAudio.paused ||
+            this.state.status === 'idle' ||
+            this.state.status === 'paused'
+          ) {
+            return;
+          }
           this.updateState({ status: 'playing', errorMessage: null });
         })
         .catch((err) => {
-          if (this.audio !== targetAudio) return;
+          if (this.playbackSessionId !== session || this.audio !== targetAudio) return;
           // Ignore AbortError when play() is superseded by pause()/stop()/track switch
           if (err.name === 'AbortError') return;
           // Handle browser autoplay policy restrictions gracefully
@@ -533,6 +544,7 @@ export class QuranAudioService {
   }
 
   public pause() {
+    this.playbackSessionId++;
     if (this.audio) {
       this.audio.pause();
     }
@@ -540,6 +552,7 @@ export class QuranAudioService {
   }
 
   public stop() {
+    this.playbackSessionId++;
     if (this.audio) {
       this.audio.pause();
       this.audio.currentTime = 0;

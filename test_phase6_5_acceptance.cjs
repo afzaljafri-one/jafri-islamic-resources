@@ -719,6 +719,21 @@ async function run() {
           noBackgroundAdvanceAfterStop =
             audioPausedAfterStop === true &&
             (timeAtStop === null || timeAfterStopWait === timeAtStop);
+
+          // 8. Regression test: rapid Play -> Stop + delayed play/playing events must stay idle & paused
+          if (freshPlayBtn && freshStopBtn) {
+            freshPlayBtn.click();
+            freshStopBtn.click();
+            if (audioEl) {
+              audioEl.dispatchEvent(new Event('play'));
+              audioEl.dispatchEvent(new Event('playing'));
+            }
+            await new Promise(r => setTimeout(r, 400));
+          }
+          const rapidStopStatus = window.__SERVICES__.quranAudioService.getState().status;
+          const rapidStopPaused = audioEl ? audioEl.paused : true;
+          const rapidStopTime = audioEl ? audioEl.currentTime : 0;
+          var rapidPlayStopIdleOk = rapidStopStatus === 'idle' && rapidStopPaused === true && rapidStopTime === 0;
         } finally {
           if (audioEl) {
             for (const [evName, handler] of Object.entries(eventHandlers)) {
@@ -754,6 +769,7 @@ async function run() {
           playbackTriggered: playbackVerified,
           hasAudioUrl: Boolean(quranActiveUrl && String(quranActiveUrl).trim().length > 0),
           stoppedCleanly: quranStatusAfterStop === 'idle' && audioPausedAfterStop === true && noBackgroundAdvanceAfterStop,
+          rapidPlayStopIdleOk,
           diagnostics: {
             failureCategory,
             statusAfterNextAyah,
@@ -791,6 +807,7 @@ async function run() {
       `Quran Play button initiates recitation playback through unified player (${JSON.stringify(quranControlsTest?.diagnostics)})`
     );
     assert(quranControlsTest?.stoppedCleanly, 'Quran Stop button cleanly stops playback');
+    assert(quranControlsTest?.rapidPlayStopIdleOk, 'Rapid Play -> Stop with delayed play/playing events keeps service idle and audio paused');
 
     // =========================================================================
     // PART C: COMPLETE AUDIO MUTUAL-EXCLUSION (A, B, C, D) & VIEW ALL MODAL
