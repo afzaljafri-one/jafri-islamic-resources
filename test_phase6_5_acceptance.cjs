@@ -648,6 +648,10 @@ async function run() {
         let quranStatusAfterStop = null;
         let audioPausedAfterStop = null;
         let noBackgroundAdvanceAfterStop = false;
+        let rapidPlayStopIdleOk = false;
+        let delayedEndedAfterStopOk = false;
+        let delayedMetadataAfterStopOk = false;
+        let deferredPlayAfterStopOk = false;
 
         try {
           if (audioEl) {
@@ -720,7 +724,8 @@ async function run() {
             audioPausedAfterStop === true &&
             (timeAtStop === null || timeAfterStopWait === timeAtStop);
 
-          // 8. Regression test: rapid Play -> Stop + delayed play/playing events must stay idle & paused
+          // 8. Deterministic Stop-race regression tests
+          // 8a. Play -> Stop -> delayed play/playing events
           if (freshPlayBtn && freshStopBtn) {
             freshPlayBtn.click();
             freshStopBtn.click();
@@ -728,12 +733,59 @@ async function run() {
               audioEl.dispatchEvent(new Event('play'));
               audioEl.dispatchEvent(new Event('playing'));
             }
-            await new Promise(r => setTimeout(r, 400));
+            await new Promise(r => setTimeout(r, 250));
           }
-          const rapidStopStatus = window.__SERVICES__.quranAudioService.getState().status;
-          const rapidStopPaused = audioEl ? audioEl.paused : true;
-          const rapidStopTime = audioEl ? audioEl.currentTime : 0;
-          var rapidPlayStopIdleOk = rapidStopStatus === 'idle' && rapidStopPaused === true && rapidStopTime === 0;
+          rapidPlayStopIdleOk =
+            window.__SERVICES__.quranAudioService.getState().status === 'idle' &&
+            (audioEl ? audioEl.paused === true && audioEl.currentTime === 0 : true);
+
+          // 8b. Play -> Stop -> delayed ended event (must not advance Ayah or restart playback)
+          const ayahBeforeEnded = window.__SERVICES__.quranAudioService.getState().currentAyahNumber;
+          if (freshPlayBtn && freshStopBtn) {
+            freshPlayBtn.click();
+            freshStopBtn.click();
+            if (audioEl) {
+              audioEl.dispatchEvent(new Event('ended'));
+            }
+            await new Promise(r => setTimeout(r, 200));
+          }
+          const stAfterEnded = window.__SERVICES__.quranAudioService.getState();
+          delayedEndedAfterStopOk =
+            stAfterEnded.status === 'idle' &&
+            stAfterEnded.currentAyahNumber === ayahBeforeEnded &&
+            (audioEl ? audioEl.paused === true && audioEl.currentTime === 0 : true);
+
+          // 8c. Load without autoplay -> Stop -> delayed loadedmetadata/canplay events
+          window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+          const loadedEl = window.__SERVICES__.quranAudioService.getAudioElement();
+          if (freshStopBtn) freshStopBtn.click();
+          if (loadedEl) {
+            loadedEl.dispatchEvent(new Event('loadedmetadata'));
+            loadedEl.dispatchEvent(new Event('canplay'));
+          }
+          await new Promise(r => setTimeout(r, 150));
+          delayedMetadataAfterStopOk =
+            window.__SERVICES__.quranAudioService.getState().status === 'idle' &&
+            (loadedEl ? loadedEl.paused === true && loadedEl.currentTime === 0 : true);
+
+          // 8d. Deferred play() promise resolving after Stop
+          if (loadedEl && freshPlayBtn && freshStopBtn) {
+            const savedPlay = loadedEl.play;
+            try {
+              let resolveDeferredPlay;
+              loadedEl.play = () => new Promise((res) => { resolveDeferredPlay = res; });
+              freshPlayBtn.click();
+              freshStopBtn.click();
+              if (resolveDeferredPlay) resolveDeferredPlay();
+              await new Promise(r => setTimeout(r, 150));
+              deferredPlayAfterStopOk =
+                window.__SERVICES__.quranAudioService.getState().status === 'idle' &&
+                loadedEl.paused === true &&
+                loadedEl.currentTime === 0;
+            } finally {
+              loadedEl.play = savedPlay;
+            }
+          }
         } finally {
           if (audioEl) {
             for (const [evName, handler] of Object.entries(eventHandlers)) {
@@ -770,6 +822,9 @@ async function run() {
           hasAudioUrl: Boolean(quranActiveUrl && String(quranActiveUrl).trim().length > 0),
           stoppedCleanly: quranStatusAfterStop === 'idle' && audioPausedAfterStop === true && noBackgroundAdvanceAfterStop,
           rapidPlayStopIdleOk,
+          delayedEndedAfterStopOk,
+          delayedMetadataAfterStopOk,
+          deferredPlayAfterStopOk,
           diagnostics: {
             failureCategory,
             statusAfterNextAyah,
@@ -808,6 +863,9 @@ async function run() {
     );
     assert(quranControlsTest?.stoppedCleanly, 'Quran Stop button cleanly stops playback');
     assert(quranControlsTest?.rapidPlayStopIdleOk, 'Rapid Play -> Stop with delayed play/playing events keeps service idle and audio paused');
+    assert(quranControlsTest?.delayedEndedAfterStopOk, 'Play -> Stop -> delayed ended event keeps service idle with no Ayah advance');
+    assert(quranControlsTest?.delayedMetadataAfterStopOk, 'Load without autoplay -> Stop -> delayed loadedmetadata/canplay keeps service idle');
+    assert(quranControlsTest?.deferredPlayAfterStopOk, 'Deferred play() promise resolving after Stop keeps service idle and audio paused');
 
     // =========================================================================
     // PART C: COMPLETE AUDIO MUTUAL-EXCLUSION (A, B, C, D) & VIEW ALL MODAL

@@ -105,7 +105,7 @@ export class QuranAudioService {
   // Core Audio Element Management (Guaranteed Single Instance)
   // --------------------------------------------------------------------------
   private setupAudioElement(url: string, autoPlay: boolean = true) {
-    this.playbackSessionId++;
+    const setupSession = ++this.playbackSessionId;
     // Teardown previous audio element cleanly to prevent memory leaks and overlapping streams
     if (this.audio) {
       this.audio.pause();
@@ -149,18 +149,18 @@ export class QuranAudioService {
     };
 
     audio.onloadedmetadata = () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || this.playbackSessionId !== setupSession || this.state.status === 'idle') return;
       const dur = isNaN(audio.duration) ? 0 : audio.duration;
       this.updateState({
         duration: dur,
-        status: !autoPlay && (this.state.status === 'loading' || this.state.status === 'idle') ? 'paused' : this.state.status,
+        status: !autoPlay && this.state.status === 'loading' ? 'paused' : this.state.status,
       });
     };
 
     audio.oncanplay = () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || this.playbackSessionId !== setupSession || this.state.status === 'idle') return;
       const dur = isNaN(audio.duration) ? this.state.duration : audio.duration;
-      if (!autoPlay && (this.state.status === 'loading' || this.state.status === 'idle')) {
+      if (!autoPlay && this.state.status === 'loading') {
         this.updateState({
           status: 'paused',
           duration: dur,
@@ -198,7 +198,14 @@ export class QuranAudioService {
     };
 
     audio.onended = () => {
-      if (this.audio !== audio) return;
+      if (
+        this.audio !== audio ||
+        this.state.status === 'idle' ||
+        this.state.status === 'paused' ||
+        this.state.status === 'error'
+      ) {
+        return;
+      }
       this.handleAyahEnded();
     };
 
