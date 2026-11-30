@@ -241,7 +241,13 @@ export class QuranAudioService {
     };
 
     audio.onerror = () => {
-      if (this.audio !== audio || this.audioGenerationId !== audioGeneration) return;
+      if (
+        this.audio !== audio ||
+        this.audioGenerationId !== audioGeneration ||
+        this.state.status === 'idle'
+      ) {
+        return;
+      }
       const reciter = getReciterConfig(this.state.reciterId);
       this.updateState({
         status: 'error',

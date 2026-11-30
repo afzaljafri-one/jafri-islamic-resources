@@ -655,6 +655,8 @@ async function run() {
         let autoplayLoadedmetadataDurationOk = false;
         let autoplayCanplayPreservesPlaybackOk = false;
         let nonAutoplayUserPlayBeforeCanplayOk = false;
+        let delayedErrorAfterStopOk = false;
+        let activePlaybackErrorSetsErrorOk = false;
 
         try {
           if (audioEl) {
@@ -855,6 +857,45 @@ async function run() {
             if (freshStopBtn) freshStopBtn.click();
             await new Promise(r => setTimeout(r, 100));
           }
+
+          // 8h. Play -> Stop -> delayed error event (service must remain idle, audio paused, currentTime zero)
+          if (freshPlayBtn && freshStopBtn) {
+            freshPlayBtn.click();
+            freshStopBtn.click();
+            const errEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (errEl) {
+              errEl.dispatchEvent(new Event('error'));
+            }
+            await new Promise(r => setTimeout(r, 100));
+            const stAfterDelayedErr = window.__SERVICES__.quranAudioService.getState();
+            delayedErrorAfterStopOk =
+              stAfterDelayedErr.status === 'idle' &&
+              stAfterDelayedErr.errorMessage === null &&
+              (errEl ? errEl.paused === true && errEl.currentTime === 0 : true);
+          }
+
+          // 8i. Genuine audio error during active playback still sets error status
+          {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const activeErrEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (activeErrEl && freshPlayBtn) {
+              const savedPlay = activeErrEl.play;
+              try {
+                activeErrEl.play = () => new Promise(() => {});
+                freshPlayBtn.click();
+                activeErrEl.dispatchEvent(new Event('error'));
+                await new Promise(r => setTimeout(r, 80));
+                const stAfterActiveErr = window.__SERVICES__.quranAudioService.getState();
+                activePlaybackErrorSetsErrorOk =
+                  stAfterActiveErr.status === 'error' &&
+                  Boolean(stAfterActiveErr.errorMessage && stAfterActiveErr.errorMessage.length > 0);
+              } finally {
+                activeErrEl.play = savedPlay;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
         } finally {
           if (audioEl) {
             for (const [evName, handler] of Object.entries(eventHandlers)) {
@@ -897,6 +938,8 @@ async function run() {
           autoplayLoadedmetadataDurationOk,
           autoplayCanplayPreservesPlaybackOk,
           nonAutoplayUserPlayBeforeCanplayOk,
+          delayedErrorAfterStopOk,
+          activePlaybackErrorSetsErrorOk,
           diagnostics: {
             failureCategory,
             statusAfterNextAyah,
@@ -941,6 +984,8 @@ async function run() {
     assert(quranControlsTest?.autoplayLoadedmetadataDurationOk, 'Normal autoplay followed by loadedmetadata populates duration');
     assert(quranControlsTest?.autoplayCanplayPreservesPlaybackOk, 'Normal autoplay followed by canplay preserves active playback status');
     assert(quranControlsTest?.nonAutoplayUserPlayBeforeCanplayOk, 'Non-autoplay load followed by user Play before canplay does not cancel playback');
+    assert(quranControlsTest?.delayedErrorAfterStopOk, 'Play -> Stop -> delayed error event keeps service idle, audio paused, and currentTime zero');
+    assert(quranControlsTest?.activePlaybackErrorSetsErrorOk, 'Genuine audio error during active playback sets error status');
 
     // =========================================================================
     // PART C: COMPLETE AUDIO MUTUAL-EXCLUSION (A, B, C, D) & VIEW ALL MODAL
