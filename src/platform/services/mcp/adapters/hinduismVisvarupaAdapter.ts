@@ -44,12 +44,26 @@ export function parseVisvarupaVerseMarkdown(locus: string, md: string): McpAdapt
   const transliterationText = quotes[1] ? quotes[1].replace(/^\*|\*$/g, '') : undefined;
 
   const enLine = lines.find((l) => l.startsWith('**English**')) || '';
-  const enMatch = /\*\*English\*\*\s*\(([^)]+)\):\s*(.+)$/.exec(enLine);
-  const translatorMeta = enMatch ? enMatch[1].trim() : 'Swami Swarupananda (Public domain, 1909)';
+  const enMatch = /\*\*English\*\*\s*\((.+)\):\s*(.+)$/.exec(enLine);
+  const translatorMeta = enMatch ? enMatch[1].trim() : '';
   const translationText = enMatch ? enMatch[2].trim() : '';
 
-  const hasPdSignal = /public domain/i.test(translatorMeta) || /public domain/i.test(md);
-  const licence = hasPdSignal ? 'Public Domain' : 'CC BY 4.0';
+  let verifiedLicence: string = 'Unknown';
+  let commercialPermitted = false;
+  const hasRestrictiveTerms =
+    /\bnc\b|\bnd\b|non-commercial|copyright|all rights reserved/i.test(translatorMeta);
+  if (translatorMeta && !hasRestrictiveTerms) {
+    if (/\bpublic\s+domain\b/i.test(translatorMeta)) {
+      verifiedLicence = 'Public Domain';
+      commercialPermitted = true;
+    } else if (/\bcc0\b/i.test(translatorMeta)) {
+      verifiedLicence = 'CC0';
+      commercialPermitted = true;
+    } else if (/\bcc\s*by(?:-|\s+)4\.0\b/i.test(translatorMeta)) {
+      verifiedLicence = 'CC BY 4.0';
+      commercialPermitted = true;
+    }
+  }
 
   return applyMcpRightsGate({
     id: `mcp_hinduism_visvarupa_${locus.replace(/[^a-z0-9_]/gi, '_')}`,
@@ -61,21 +75,24 @@ export function parseVisvarupaVerseMarkdown(locus: string, md: string): McpAdapt
       tradition: 'hinduism',
       canonicalRef: locus,
       originalLanguage: 'Sanskrit',
-      translationTitle: `${title} (${translatorMeta})`,
-      translator: translatorMeta,
+      translationTitle: translatorMeta ? `${title} (${translatorMeta})` : title,
+      translator: translatorMeta || 'Unspecified',
       edition: 'Viśvarūpa Knowledge Graph',
-      licence,
-      commercialPermitted: true,
-      attributionText: `Viśvarūpa (CC BY 4.0) • ${translatorMeta}`,
+      licence: verifiedLicence,
+      commercialPermitted,
+      attributionText: translatorMeta
+        ? `Viśvarūpa (CC BY 4.0) • ${translatorMeta}`
+        : 'Viśvarūpa Knowledge Graph',
       canonicalUrl,
-      provenanceStatus: 'VERIFIED_OPEN',
+      provenanceStatus: commercialPermitted ? 'VERIFIED_OPEN' : 'WITHHELD',
     },
-    isWithheld: false,
+    isWithheld: !commercialPermitted,
     rawSourceId: 'visvarupa',
   });
 }
 
 export function parseVisvarupaSearchMarkdown(md: string): McpAdapterResult[] {
+  const hasExplicitGraphCcBy = /graph\s+data\s+CC\s+BY\s+4\.0/i.test(md);
   const results: McpAdapterResult[] = [];
   const itemRegex = /^\d+\.\s+\[\*\*([^\]]+)\*\*\]\((https:\/\/[^)]+)\)\s+—\s+(.+?)\s+·\s+id\s+`([^`]+)`/gm;
   let match: RegExpExecArray | null;
@@ -94,13 +111,13 @@ export function parseVisvarupaSearchMarkdown(md: string): McpAdapterResult[] {
           translationTitle: `${label} (Viśvarūpa Cross-Text Hub)`,
           translator: 'Viśvarūpa Graph Contributors',
           edition: 'Viśvarūpa Knowledge Graph',
-          licence: 'CC BY 4.0',
-          commercialPermitted: true,
+          licence: hasExplicitGraphCcBy ? 'CC BY 4.0' : 'Unknown',
+          commercialPermitted: hasExplicitGraphCcBy,
           attributionText: 'Viśvarūpa (https://visvarupa.vercel.app) · graph data CC BY 4.0',
           canonicalUrl: url,
-          provenanceStatus: 'VERIFIED_OPEN',
+          provenanceStatus: hasExplicitGraphCcBy ? 'VERIFIED_OPEN' : 'WITHHELD',
         },
-        isWithheld: false,
+        isWithheld: !hasExplicitGraphCcBy,
         rawSourceId: 'visvarupa',
       })
     );

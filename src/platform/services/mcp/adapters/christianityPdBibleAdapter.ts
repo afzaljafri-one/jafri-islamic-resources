@@ -9,6 +9,7 @@ import {
   McpAdapterStatus,
   McpSearchOptions,
 } from '../../../types/mcp';
+import { createTimeoutAbortSignal } from '../mcpClient';
 import { applyMcpRightsGate } from '../mcpRightsGate';
 
 const BIBLE_API_ENDPOINT = 'https://bible-api.com';
@@ -79,11 +80,10 @@ export class ChristianityPdBibleAdapter implements IMcpTraditionAdapter {
     const encodedRef = encodeURIComponent(query.trim());
     const url = `${BIBLE_API_ENDPOINT}/${encodedRef}?translation=${requestedTranslation}`;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const { signal, cleanup } = createTimeoutAbortSignal(5000, options.signal);
 
     try {
-      const resp = await fetch(url, { signal: options.signal || controller.signal });
+      const resp = await fetch(url, { signal });
       if (resp.status === 404) {
         return { results: [], status: 'empty' };
       }
@@ -133,7 +133,7 @@ export class ChristianityPdBibleAdapter implements IMcpTraditionAdapter {
         errorMessage: err instanceof Error ? err.message : 'Network error',
       };
     } finally {
-      clearTimeout(timer);
+      cleanup();
     }
   }
 }

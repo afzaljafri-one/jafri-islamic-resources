@@ -12,6 +12,7 @@ import {
   McpAdapterStatus,
   McpSearchOptions,
 } from '../../../types/mcp';
+import { createTimeoutAbortSignal } from '../mcpClient';
 import { applyMcpRightsGate } from '../mcpRightsGate';
 
 const SEFARIA_V3_BASE = 'https://www.sefaria.org/api/v3/texts';
@@ -159,11 +160,10 @@ export class JudaismSefariaAdapter implements IMcpTraditionAdapter {
     const refSlug = encodeURIComponent(query.trim().replace(/\s+/g, '.'));
     const url = `${SEFARIA_V3_BASE}/${refSlug}?version=${encodeURIComponent('english|all')}`;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const { signal, cleanup } = createTimeoutAbortSignal(5000, options.signal);
 
     try {
-      const resp = await fetch(url, { signal: options.signal || controller.signal });
+      const resp = await fetch(url, { signal });
       if (resp.status === 404) {
         return { results: [], status: 'empty' };
       }
@@ -192,7 +192,7 @@ export class JudaismSefariaAdapter implements IMcpTraditionAdapter {
         errorMessage: err instanceof Error ? err.message : 'Network error',
       };
     } finally {
-      clearTimeout(timer);
+      cleanup();
     }
   }
 }
