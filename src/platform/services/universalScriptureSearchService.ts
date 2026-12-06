@@ -16,6 +16,7 @@ import {
   parseScriptureReference,
 } from '../utils/searchNormalization';
 import { contentCoverageRegistry } from './contentCoverageRegistry';
+import { mcpOrchestratorService } from './mcp/mcpOrchestratorService';
 
 // Import Bundled Authentic Datasets
 import { CANONICAL_SURAHS, CanonicalSurahMeta } from '../../services/audio/surahMetadata';
@@ -3991,6 +3992,21 @@ export class UniversalScriptureSearchService {
       { query: 'Peace', label: 'Theme: Peace (Shalom / Salam / Shanti)' },
       { query: 'Wisdom', label: 'Theme: Wisdom & Knowledge' },
     ];
+  }
+
+  /**
+   * Phase 5B: Non-blocking external MCP enrichment (Viśvarūpa, Dharma Sources sc-only, PD Bible).
+   * Failures or timeouts never affect local search results.
+   */
+  public async searchExternalMcp(
+    query: string,
+    options: SearchFilterOptions = {}
+  ): Promise<UniversalSearchResult[]> {
+    try {
+      return await mcpOrchestratorService.search(query, options);
+    } catch {
+      return [];
+    }
   }
 }
 

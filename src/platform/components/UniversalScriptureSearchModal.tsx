@@ -65,6 +65,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
   const inputRef = useRef<HTMLInputElement>(null);
   const lastFocusedElementRef = useRef<HTMLElement | null>(null);
   const debounceTimerRef = useRef<any>(null);
+  const latestSearchSeqRef = useRef(0);
 
   // Focus input and load recents when opened
   useEffect(() => {
@@ -139,6 +140,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
       return;
     }
 
+    const searchSeq = ++latestSearchSeqRef.current;
     setIsSearching(true);
     setHasSearched(true);
 
@@ -147,8 +149,27 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
         religion: rel,
         matchType,
       });
+      if (searchSeq !== latestSearchSeqRef.current) return;
       setResults(searchResults);
       setRecentSearches(universalScriptureSearchService.getRecentSearches());
+
+      // Phase 5B: Non-blocking external MCP enrichment when online and local corpus has no match
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (isOnline && searchResults.length === 0) {
+        universalScriptureSearchService
+          .searchExternalMcp(trimmed, { religion: rel, matchType })
+          .then((externalResults) => {
+            if (searchSeq !== latestSearchSeqRef.current || externalResults.length === 0) return;
+            setResults((prev) => {
+              const seen = new Set(prev.map((r) => r.id));
+              const uniqueNew = externalResults.filter((r) => !seen.has(r.id));
+              return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+            });
+          })
+          .catch(() => {
+            // Non-blocking: local results remain intact on upstream failure
+          });
+      }
     } catch (err) {
       console.error('Search execution error:', err);
       setResults([]);
