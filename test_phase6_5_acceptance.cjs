@@ -26,7 +26,11 @@ if (typeof WebSocket === 'undefined' && typeof globalThis.WebSocket === 'undefin
     ['--experimental-websocket', __filename, ...process.argv.slice(2)],
     { stdio: 'inherit' }
   );
-  process.exit(result.status ?? 0);
+  if (result.error) {
+    console.error('Failed to spawn child process with --experimental-websocket:', result.error);
+    process.exit(1);
+  }
+  process.exit(result.status === null ? 1 : result.status);
 }
 
 const { spawn, spawnSync } = require('child_process');
@@ -616,27 +620,392 @@ async function run() {
         }
         const statusBeforePlay = window.__SERVICES__.quranAudioService.getState().status;
 
-        // 6. Re-query Play/Pause button in Play state, click Play once, and poll up to 2s
+        // 6. Re-query Play/Pause button in Play state, attach real HTMLAudioElement observers,
+        //    click Play once, and poll up to 10s for genuine playback progression
         const freshPlayBtn = quranSec.querySelector('[data-testid="audio-play-pause-btn"]');
         const playBtnReady = Boolean(freshPlayBtn) && statusBeforePlay === 'idle';
-        if (freshPlayBtn) freshPlayBtn.click();
+        const audioEl = window.__SERVICES__.quranAudioService.getAudioElement();
+        const initialCurrentTime = audioEl ? audioEl.currentTime : null;
+        const initialPaused = audioEl ? audioEl.paused : null;
+        const initialReadyState = audioEl ? audioEl.readyState : null;
+        const initialNetworkState = audioEl ? audioEl.networkState : null;
+
+        const observedEvents = [];
+        let rejectedPlayError = null;
+        const eventHandlers = {};
+        const origElPlay = audioEl ? audioEl.play : null;
 
         let statusAfterPlay = window.__SERVICES__.quranAudioService.getState().status;
-        for (let i = 0; i < 20; i++) {
-          statusAfterPlay = window.__SERVICES__.quranAudioService.getState().status;
-          if (statusAfterPlay === 'playing' || statusAfterPlay === 'loading') break;
-          await new Promise(r => setTimeout(r, 100));
-        }
-        const quranActiveUrl = window.__SERVICES__.quranAudioService.getState().activeAudioUrl;
+        let afterPlayCurrentTime = audioEl ? audioEl.currentTime : null;
+        let afterPlayPaused = audioEl ? audioEl.paused : null;
+        let afterPlayReadyState = audioEl ? audioEl.readyState : null;
+        let afterPlayNetworkState = audioEl ? audioEl.networkState : null;
+        let afterPlayDuration = audioEl ? audioEl.duration : null;
+        let quranActiveUrl = window.__SERVICES__.quranAudioService.getState().activeAudioUrl;
+        let serviceErrorMessage = window.__SERVICES__.quranAudioService.getState().errorMessage;
+        let mediaError = null;
+        let playbackVerified = false;
+        let quranStatusAfterStop = null;
+        let audioPausedAfterStop = null;
+        let noBackgroundAdvanceAfterStop = false;
+        let rapidPlayStopIdleOk = false;
+        let delayedEndedAfterStopOk = false;
+        let delayedMetadataAfterStopOk = false;
+        let deferredPlayAfterStopOk = false;
+        let autoplayLoadedmetadataDurationOk = false;
+        let autoplayCanplayPreservesPlaybackOk = false;
+        let nonAutoplayUserPlayBeforeCanplayOk = false;
+        let delayedErrorAfterStopOk = false;
+        let activePlaybackErrorSetsErrorOk = false;
+        let playStopReplayDelayedEndedOk = false;
+        let naturalEndedAdvancesOnceOk = false;
 
-        // 7. Stop playback and verify idle
-        const freshStopBtn = quranSec.querySelector('[data-testid="audio-stop-btn"]');
-        if (freshStopBtn) freshStopBtn.click();
-        for (let i = 0; i < 20; i++) {
-          if (window.__SERVICES__.quranAudioService.getState().status === 'idle') break;
-          await new Promise(r => setTimeout(r, 50));
+        try {
+          if (audioEl) {
+            for (const evName of ['play', 'playing', 'waiting', 'pause', 'error']) {
+              eventHandlers[evName] = () => observedEvents.push(evName);
+              audioEl.addEventListener(evName, eventHandlers[evName]);
+            }
+            audioEl.play = function(...args) {
+              const p = origElPlay.apply(this, args);
+              if (p && typeof p.catch === 'function') {
+                p.catch((err) => {
+                  rejectedPlayError = { name: err?.name || 'Error', message: err?.message || String(err) };
+                });
+              }
+              return p;
+            };
+          }
+
+          if (freshPlayBtn) freshPlayBtn.click();
+
+          for (let i = 0; i < 100; i++) {
+            const st = window.__SERVICES__.quranAudioService.getState();
+            statusAfterPlay = st.status;
+            quranActiveUrl = st.activeAudioUrl;
+            serviceErrorMessage = st.errorMessage;
+            if (audioEl) {
+              afterPlayCurrentTime = audioEl.currentTime;
+              afterPlayPaused = audioEl.paused;
+              afterPlayReadyState = audioEl.readyState;
+              afterPlayNetworkState = audioEl.networkState;
+              afterPlayDuration = audioEl.duration;
+              mediaError = audioEl.error ? { code: audioEl.error.code, message: audioEl.error.message || '' } : null;
+            }
+            const advanced =
+              audioEl !== null &&
+              initialCurrentTime !== null &&
+              afterPlayCurrentTime !== null &&
+              afterPlayCurrentTime > initialCurrentTime;
+            const emittedPlaying = observedEvents.includes('playing');
+            const urlValid = Boolean(quranActiveUrl && String(quranActiveUrl).trim().length > 0);
+            const noError = !serviceErrorMessage && !mediaError && !rejectedPlayError;
+
+            if (
+              statusAfterPlay === 'playing' &&
+              afterPlayPaused === false &&
+              emittedPlaying &&
+              advanced &&
+              urlValid &&
+              noError
+            ) {
+              playbackVerified = true;
+              break;
+            }
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 7. Stop playback and verify clean stop (paused, idle, no background progression)
+          const freshStopBtn = quranSec.querySelector('[data-testid="audio-stop-btn"]');
+          if (freshStopBtn) freshStopBtn.click();
+          for (let i = 0; i < 20; i++) {
+            if (window.__SERVICES__.quranAudioService.getState().status === 'idle') break;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          const timeAtStop = audioEl ? audioEl.currentTime : null;
+          await new Promise(r => setTimeout(r, 250));
+          const timeAfterStopWait = audioEl ? audioEl.currentTime : null;
+          quranStatusAfterStop = window.__SERVICES__.quranAudioService.getState().status;
+          audioPausedAfterStop = audioEl ? audioEl.paused : true;
+          noBackgroundAdvanceAfterStop =
+            audioPausedAfterStop === true &&
+            (timeAtStop === null || timeAfterStopWait === timeAtStop);
+
+          // 8. Deterministic Stop-race regression tests
+          // 8a. Play -> Stop -> delayed play/playing events
+          if (freshPlayBtn && freshStopBtn) {
+            freshPlayBtn.click();
+            freshStopBtn.click();
+            if (audioEl) {
+              audioEl.dispatchEvent(new Event('play'));
+              audioEl.dispatchEvent(new Event('playing'));
+            }
+            await new Promise(r => setTimeout(r, 250));
+          }
+          rapidPlayStopIdleOk =
+            window.__SERVICES__.quranAudioService.getState().status === 'idle' &&
+            (audioEl ? audioEl.paused === true && audioEl.currentTime === 0 : true);
+
+          // 8b. Play -> Stop -> delayed ended event (must not advance Ayah or restart playback)
+          const ayahBeforeEnded = window.__SERVICES__.quranAudioService.getState().currentAyahNumber;
+          if (freshPlayBtn && freshStopBtn) {
+            freshPlayBtn.click();
+            freshStopBtn.click();
+            if (audioEl) {
+              audioEl.dispatchEvent(new Event('ended'));
+            }
+            await new Promise(r => setTimeout(r, 200));
+          }
+          const stAfterEnded = window.__SERVICES__.quranAudioService.getState();
+          delayedEndedAfterStopOk =
+            stAfterEnded.status === 'idle' &&
+            stAfterEnded.currentAyahNumber === ayahBeforeEnded &&
+            (audioEl ? audioEl.paused === true && audioEl.currentTime === 0 : true);
+
+          // 8c. Load without autoplay -> Stop -> delayed loadedmetadata/canplay events
+          window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+          const loadedEl = window.__SERVICES__.quranAudioService.getAudioElement();
+          if (freshStopBtn) freshStopBtn.click();
+          if (loadedEl) {
+            loadedEl.dispatchEvent(new Event('loadedmetadata'));
+            loadedEl.dispatchEvent(new Event('canplay'));
+          }
+          await new Promise(r => setTimeout(r, 150));
+          delayedMetadataAfterStopOk =
+            window.__SERVICES__.quranAudioService.getState().status === 'idle' &&
+            (loadedEl ? loadedEl.paused === true && loadedEl.currentTime === 0 : true);
+
+          // 8d. Deferred play() promise resolving after Stop
+          if (loadedEl && freshPlayBtn && freshStopBtn) {
+            const savedPlay = loadedEl.play;
+            try {
+              let resolveDeferredPlay;
+              loadedEl.play = () => new Promise((res) => { resolveDeferredPlay = res; });
+              freshPlayBtn.click();
+              freshStopBtn.click();
+              if (resolveDeferredPlay) resolveDeferredPlay();
+              await new Promise(r => setTimeout(r, 150));
+              deferredPlayAfterStopOk =
+                window.__SERVICES__.quranAudioService.getState().status === 'idle' &&
+                loadedEl.paused === true &&
+                loadedEl.currentTime === 0;
+            } finally {
+              loadedEl.play = savedPlay;
+            }
+          }
+
+          // 8e & 8f. Normal autoplay followed by loadedmetadata (duration populated) and canplay (active playback not changed to paused)
+          {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, true);
+            const autoEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (autoEl) {
+              const origDurDesc = Object.getOwnPropertyDescriptor(autoEl, 'duration');
+              const origPausedDesc = Object.getOwnPropertyDescriptor(autoEl, 'paused');
+              try {
+                Object.defineProperty(autoEl, 'duration', { value: 42.5, configurable: true });
+                autoEl.dispatchEvent(new Event('loadedmetadata'));
+                await new Promise(r => setTimeout(r, 50));
+                const stAfterMeta = window.__SERVICES__.quranAudioService.getState();
+                autoplayLoadedmetadataDurationOk =
+                  stAfterMeta.duration === 42.5 &&
+                  (stAfterMeta.status === 'loading' || stAfterMeta.status === 'playing');
+
+                Object.defineProperty(autoEl, 'paused', { value: false, configurable: true });
+                autoEl.dispatchEvent(new Event('playing'));
+                await new Promise(r => setTimeout(r, 50));
+                autoEl.dispatchEvent(new Event('canplay'));
+                await new Promise(r => setTimeout(r, 50));
+                const stAfterCanplay = window.__SERVICES__.quranAudioService.getState();
+                autoplayCanplayPreservesPlaybackOk =
+                  stAfterCanplay.status === 'playing' &&
+                  stAfterCanplay.duration === 42.5;
+              } finally {
+                if (origDurDesc) Object.defineProperty(autoEl, 'duration', origDurDesc);
+                else delete autoEl.duration;
+                if (origPausedDesc) Object.defineProperty(autoEl, 'paused', origPausedDesc);
+                else delete autoEl.paused;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 8g. Non-autoplay loading followed by user Play before canplay (playback not cancelled)
+          {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const nonAutoEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (nonAutoEl && freshPlayBtn) {
+              const savedPlay = nonAutoEl.play;
+              const origDurDesc = Object.getOwnPropertyDescriptor(nonAutoEl, 'duration');
+              try {
+                let resolveUserPlay;
+                nonAutoEl.play = () => new Promise((res) => { resolveUserPlay = res; });
+                Object.defineProperty(nonAutoEl, 'duration', { value: 19.25, configurable: true });
+                freshPlayBtn.click();
+                nonAutoEl.dispatchEvent(new Event('loadedmetadata'));
+                nonAutoEl.dispatchEvent(new Event('canplay'));
+                await new Promise(r => setTimeout(r, 80));
+                const stBeforeResolve = window.__SERVICES__.quranAudioService.getState();
+                nonAutoplayUserPlayBeforeCanplayOk =
+                  stBeforeResolve.status === 'loading' &&
+                  stBeforeResolve.duration === 19.25;
+                if (resolveUserPlay) resolveUserPlay();
+              } finally {
+                nonAutoEl.play = savedPlay;
+                if (origDurDesc) Object.defineProperty(nonAutoEl, 'duration', origDurDesc);
+                else delete nonAutoEl.duration;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 8h. Play -> Stop -> delayed error event (service must remain idle, audio paused, currentTime zero)
+          if (freshPlayBtn && freshStopBtn) {
+            freshPlayBtn.click();
+            freshStopBtn.click();
+            const errEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (errEl) {
+              errEl.dispatchEvent(new Event('error'));
+            }
+            await new Promise(r => setTimeout(r, 100));
+            const stAfterDelayedErr = window.__SERVICES__.quranAudioService.getState();
+            delayedErrorAfterStopOk =
+              stAfterDelayedErr.status === 'idle' &&
+              stAfterDelayedErr.errorMessage === null &&
+              (errEl ? errEl.paused === true && errEl.currentTime === 0 : true);
+          }
+
+          // 8i. Genuine audio error during active playback still sets error status
+          {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const activeErrEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (activeErrEl && freshPlayBtn) {
+              const savedPlay = activeErrEl.play;
+              try {
+                activeErrEl.play = () => new Promise(() => {});
+                freshPlayBtn.click();
+                activeErrEl.dispatchEvent(new Event('error'));
+                await new Promise(r => setTimeout(r, 80));
+                const stAfterActiveErr = window.__SERVICES__.quranAudioService.getState();
+                activePlaybackErrorSetsErrorOk =
+                  stAfterActiveErr.status === 'error' &&
+                  Boolean(stAfterActiveErr.errorMessage && stAfterActiveErr.errorMessage.length > 0);
+              } finally {
+                activeErrEl.play = savedPlay;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 8j. Play -> Stop -> immediately Play again -> delayed ended event from previous playback
+          if (freshPlayBtn && freshStopBtn) {
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const replayEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (replayEl) {
+              const savedPlay = replayEl.play;
+              const origPausedDesc = Object.getOwnPropertyDescriptor(replayEl, 'paused');
+              try {
+                replayEl.play = () => Promise.resolve();
+                // 1. Initial Play
+                freshPlayBtn.click();
+                const trackUrlBeforeStop = window.__SERVICES__.quranAudioService.getState().activeAudioUrl;
+                // 2. Stop
+                freshStopBtn.click();
+                // 3. Immediately Play again (reuses same audio element)
+                freshPlayBtn.click();
+                // 4a. Delayed ended while Replay is loading
+                replayEl.dispatchEvent(new Event('ended'));
+                await new Promise(r => setTimeout(r, 50));
+                const stDuringLoading = window.__SERVICES__.quranAudioService.getState();
+                // 4b. Delayed ended after Replay enters playing (ended is still false)
+                Object.defineProperty(replayEl, 'paused', { value: false, configurable: true });
+                replayEl.dispatchEvent(new Event('playing'));
+                replayEl.dispatchEvent(new Event('ended'));
+                await new Promise(r => setTimeout(r, 50));
+                const stDuringPlaying = window.__SERVICES__.quranAudioService.getState();
+
+                playStopReplayDelayedEndedOk =
+                  stDuringLoading.currentAyahNumber === ayahBeforeEnded &&
+                  stDuringLoading.activeAudioUrl === trackUrlBeforeStop &&
+                  stDuringPlaying.currentAyahNumber === ayahBeforeEnded &&
+                  stDuringPlaying.activeAudioUrl === trackUrlBeforeStop &&
+                  stDuringPlaying.status === 'playing' &&
+                  window.__SERVICES__.quranAudioService.getAudioElement() === replayEl;
+              } finally {
+                replayEl.play = savedPlay;
+                if (origPausedDesc) Object.defineProperty(replayEl, 'paused', origPausedDesc);
+                else delete replayEl.paused;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+
+          // 8k. Genuine natural ended event advances to the next Ayah exactly once
+          {
+            if (!window.__SERVICES__.quranAudioService.getState().autoAdvance) {
+              window.__SERVICES__.quranAudioService.setAutoAdvance(true);
+            }
+            window.__SERVICES__.quranAudioService.loadSurah(1, 'Al-Fatihah', 7, ayahBeforeEnded, false);
+            const natEl = window.__SERVICES__.quranAudioService.getAudioElement();
+            if (natEl && freshPlayBtn) {
+              const savedPlay = natEl.play;
+              const origPausedDesc = Object.getOwnPropertyDescriptor(natEl, 'paused');
+              const origEndedDesc = Object.getOwnPropertyDescriptor(natEl, 'ended');
+              try {
+                natEl.play = () => Promise.resolve();
+                freshPlayBtn.click();
+                Object.defineProperty(natEl, 'paused', { value: false, configurable: true });
+                natEl.dispatchEvent(new Event('playing'));
+                await new Promise(r => setTimeout(r, 40));
+
+                // Genuine natural end sets audio.ended = true
+                Object.defineProperty(natEl, 'ended', { value: true, configurable: true });
+                natEl.dispatchEvent(new Event('ended'));
+                // Duplicate ended on same old element must not advance twice
+                natEl.dispatchEvent(new Event('ended'));
+                await new Promise(r => setTimeout(r, 80));
+
+                const stAfterNatEnd = window.__SERVICES__.quranAudioService.getState();
+                naturalEndedAdvancesOnceOk =
+                  stAfterNatEnd.currentAyahNumber === ayahBeforeEnded + 1 &&
+                  window.__SERVICES__.quranAudioService.getAudioElement() !== natEl;
+              } finally {
+                natEl.play = savedPlay;
+                if (origPausedDesc) Object.defineProperty(natEl, 'paused', origPausedDesc);
+                else delete natEl.paused;
+                if (origEndedDesc) Object.defineProperty(natEl, 'ended', origEndedDesc);
+                else delete natEl.ended;
+              }
+            }
+            if (freshStopBtn) freshStopBtn.click();
+            await new Promise(r => setTimeout(r, 100));
+          }
+        } finally {
+          if (audioEl) {
+            for (const [evName, handler] of Object.entries(eventHandlers)) {
+              audioEl.removeEventListener(evName, handler);
+            }
+            if (origElPlay) {
+              audioEl.play = origElPlay;
+            }
+          }
         }
-        const quranStatusAfterStop = window.__SERVICES__.quranAudioService.getState().status;
+
+        let failureCategory = null;
+        if (!playbackVerified) {
+          if (rejectedPlayError?.name === 'NotAllowedError') {
+            failureCategory = 'browser_autoplay_restriction';
+          } else if (mediaError || afterPlayNetworkState === 3) {
+            failureCategory = 'audio_provider_network_failure';
+          } else if (!playBtnReady || !audioEl) {
+            failureCategory = 'acceptance_test_timing_or_interaction_failure';
+          } else {
+            failureCategory = 'application_playback_failure';
+          }
+        }
 
         return {
           allControlsFound: true,
@@ -646,15 +1015,41 @@ async function run() {
           autoToggled: autoBefore !== autoAfter,
           ayahAdvanced: ayahAfter > ayahBefore,
           playBtnReady,
-          playbackTriggered: statusAfterPlay === 'playing' || statusAfterPlay === 'loading',
+          playbackTriggered: playbackVerified,
           hasAudioUrl: Boolean(quranActiveUrl && String(quranActiveUrl).trim().length > 0),
-          stoppedCleanly: quranStatusAfterStop === 'idle',
+          stoppedCleanly: quranStatusAfterStop === 'idle' && audioPausedAfterStop === true && noBackgroundAdvanceAfterStop,
+          rapidPlayStopIdleOk,
+          delayedEndedAfterStopOk,
+          delayedMetadataAfterStopOk,
+          deferredPlayAfterStopOk,
+          autoplayLoadedmetadataDurationOk,
+          autoplayCanplayPreservesPlaybackOk,
+          nonAutoplayUserPlayBeforeCanplayOk,
+          delayedErrorAfterStopOk,
+          activePlaybackErrorSetsErrorOk,
+          playStopReplayDelayedEndedOk,
+          naturalEndedAdvancesOnceOk,
           diagnostics: {
+            failureCategory,
             statusAfterNextAyah,
             statusBeforePlay,
             statusAfterPlay,
+            initialPaused,
+            afterPlayPaused,
+            initialReadyState,
+            afterPlayReadyState,
+            initialNetworkState,
+            afterPlayNetworkState,
+            initialCurrentTime,
+            afterPlayCurrentTime,
+            duration: afterPlayDuration,
+            mediaError,
+            observedEvents,
             activeAudioUrl: quranActiveUrl,
+            serviceErrorMessage,
+            rejectedPlayError,
             statusAfterStop: quranStatusAfterStop,
+            audioPausedAfterStop,
           },
         };
       })()
@@ -671,6 +1066,17 @@ async function run() {
       `Quran Play button initiates recitation playback through unified player (${JSON.stringify(quranControlsTest?.diagnostics)})`
     );
     assert(quranControlsTest?.stoppedCleanly, 'Quran Stop button cleanly stops playback');
+    assert(quranControlsTest?.rapidPlayStopIdleOk, 'Rapid Play -> Stop with delayed play/playing events keeps service idle and audio paused');
+    assert(quranControlsTest?.delayedEndedAfterStopOk, 'Play -> Stop -> delayed ended event keeps service idle with no Ayah advance');
+    assert(quranControlsTest?.delayedMetadataAfterStopOk, 'Load without autoplay -> Stop -> delayed loadedmetadata/canplay keeps service idle');
+    assert(quranControlsTest?.deferredPlayAfterStopOk, 'Deferred play() promise resolving after Stop keeps service idle and audio paused');
+    assert(quranControlsTest?.autoplayLoadedmetadataDurationOk, 'Normal autoplay followed by loadedmetadata populates duration');
+    assert(quranControlsTest?.autoplayCanplayPreservesPlaybackOk, 'Normal autoplay followed by canplay preserves active playback status');
+    assert(quranControlsTest?.nonAutoplayUserPlayBeforeCanplayOk, 'Non-autoplay load followed by user Play before canplay does not cancel playback');
+    assert(quranControlsTest?.delayedErrorAfterStopOk, 'Play -> Stop -> delayed error event keeps service idle, audio paused, and currentTime zero');
+    assert(quranControlsTest?.activePlaybackErrorSetsErrorOk, 'Genuine audio error during active playback sets error status');
+    assert(quranControlsTest?.playStopReplayDelayedEndedOk, 'Play -> Stop -> Replay -> delayed ended keeps current Ayah, track, and active playback');
+    assert(quranControlsTest?.naturalEndedAdvancesOnceOk, 'Genuine natural ended event advances to next Ayah exactly once');
 
     // =========================================================================
     // PART C: COMPLETE AUDIO MUTUAL-EXCLUSION (A, B, C, D) & VIEW ALL MODAL
