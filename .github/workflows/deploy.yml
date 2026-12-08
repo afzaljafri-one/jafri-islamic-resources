@@ -58,6 +58,8 @@ jobs:
         run: npx vite build
         env:
           VITE_BASE_PATH: '/jafri-islamic-resources/'
+          VITE_DHARMA_MCP_BRIDGE_URL: ${{ vars.VITE_DHARMA_MCP_BRIDGE_URL }}
+          VITE_TAFSIR_MCP_BRIDGE_URL: ${{ vars.VITE_TAFSIR_MCP_BRIDGE_URL }}
 
       - name: Scan Production Bundle for Restricted Strings
         run: node scripts/scan_production_bundle_rights.cjs
