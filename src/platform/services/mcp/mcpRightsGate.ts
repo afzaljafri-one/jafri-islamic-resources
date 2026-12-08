@@ -1,42 +1,79 @@
 // ==============================================================================
-// Phase 5B — Source-Level Rights Gate for External MCP Results
-// Never infers data rights from software licence; withholds NC/ND/UNKNOWN.
+// Phase 5B / Free Platform Policy — Source-Level Rights Gate for External MCP Results
+// Policy: Platform is 100% FREE. Non-commercial (NC), Share-Alike (SA),
+// No-Derivatives (ND, verbatim display), NPOSL-3.0, and QFGPL-1.0 are PERMITTED
+// with mandatory attribution and provenance preservation.
+// Strictly withholds missing, unknown, proprietary, or all-rights-reserved text.
 // ==============================================================================
 
 import { McpAdapterResult, McpProvenanceEnvelope } from '../../types/mcp';
 
-const APPROVED_COMMERCIAL_LICENCES = new Set([
+const APPROVED_FREE_PLATFORM_LICENCES = new Set([
   'public domain',
   'cc0',
   'cc0 1.0',
+  'unlicense',
+  'mit',
   'cc by 3.0',
   'cc-by-3.0',
   'cc by 4.0',
   'cc-by-4.0',
   'cc-by',
   'cc by',
+  'cc by-sa 3.0',
+  'cc-by-sa-3.0',
   'cc by-sa 4.0',
+  'cc-by-sa-4.0',
   'cc-by-sa',
-  'unlicense',
+  'cc by-sa',
+  'cc by-nc 3.0',
+  'cc-by-nc-3.0',
+  'cc by-nc 4.0',
+  'cc-by-nc-4.0',
+  'cc-by-nc',
+  'cc by-nc',
+  'cc by-nc-sa 3.0',
+  'cc-by-nc-sa-3.0',
+  'cc by-nc-sa 4.0',
+  'cc-by-nc-sa-4.0',
+  'cc-by-nc-sa',
+  'cc by-nc-sa',
+  'cc by-nc-nd 3.0',
+  'cc-by-nc-nd-3.0',
+  'cc by-nc-nd 4.0',
+  'cc-by-nc-nd-4.0',
+  'cc-by-nc-nd',
+  'cc by-nc-nd',
+  'cc by-nd 4.0',
+  'cc-by-nd-4.0',
+  'nposl-3.0',
+  'qfgpl-1.0',
 ]);
 
-const RESTRICTED_LICENCE_PATTERNS: RegExp[] = [
-  /\bnc\b/i,
-  /non-commercial/i,
-  /\bnd\b/i,
-  /no-derivatives/i,
-  /qfgpl/i,
-  /nposl/i,
-  /agpl/i,
+const HARD_RESTRICTED_PATTERNS: RegExp[] = [
   /all rights reserved/i,
   /proprietary/i,
   /permission_required/i,
   /^unknown$/i,
+  /^unspecified$/i,
+  /^copyright$/i,
 ];
 
 export interface RightsGateDecision {
   allowed: boolean;
   reason?: string;
+}
+
+export function isNonCommercialLicence(lic: string): boolean {
+  return /\bnc\b|non-commercial|nposl|qfgpl/i.test(lic);
+}
+
+export function isNoDerivativesLicence(lic: string): boolean {
+  return /\bnd\b|no-derivatives/i.test(lic);
+}
+
+export function isShareAlikeLicence(lic: string): boolean {
+  return /\bsa\b|share-alike/i.test(lic);
 }
 
 export function evaluateMcpProvenance(provenance: McpProvenanceEnvelope): RightsGateDecision {
@@ -46,23 +83,20 @@ export function evaluateMcpProvenance(provenance: McpProvenanceEnvelope): Rights
   if (!provenance.attributionText || !provenance.attributionText.trim()) {
     return { allowed: false, reason: 'Missing required attribution metadata' };
   }
-  if (!provenance.commercialPermitted) {
-    return { allowed: false, reason: `Commercial use not permitted (${provenance.licence || 'unspecified'})` };
-  }
 
   const lic = (provenance.licence || '').trim();
   if (!lic) {
     return { allowed: false, reason: 'Missing explicit data licence' };
   }
 
-  for (const pattern of RESTRICTED_LICENCE_PATTERNS) {
+  for (const pattern of HARD_RESTRICTED_PATTERNS) {
     if (pattern.test(lic)) {
-      return { allowed: false, reason: `Restricted or unapproved licence: ${lic}` };
+      return { allowed: false, reason: `Restricted or unverified licence: ${lic}` };
     }
   }
 
-  if (!APPROVED_COMMERCIAL_LICENCES.has(lic.toLowerCase())) {
-    return { allowed: false, reason: `Licence not in commercial allowlist: ${lic}` };
+  if (!APPROVED_FREE_PLATFORM_LICENCES.has(lic.toLowerCase())) {
+    return { allowed: false, reason: `Licence not in verified free-platform allowlist: ${lic}` };
   }
 
   if (provenance.provenanceStatus !== 'VERIFIED_OPEN') {
@@ -74,8 +108,20 @@ export function evaluateMcpProvenance(provenance: McpProvenanceEnvelope): Rights
 
 export function applyMcpRightsGate(item: McpAdapterResult): McpAdapterResult {
   const decision = evaluateMcpProvenance(item.provenance);
+  const lic = (item.provenance.licence || '').trim();
   if (decision.allowed) {
-    return { ...item, isWithheld: false, withheldReason: undefined };
+    return {
+      ...item,
+      isWithheld: false,
+      withheldReason: undefined,
+      provenance: {
+        ...item.provenance,
+        nonCommercialOnly: item.provenance.nonCommercialOnly ?? isNonCommercialLicence(lic),
+        noDerivatives: item.provenance.noDerivatives ?? isNoDerivativesLicence(lic),
+        shareAlike: item.provenance.shareAlike ?? isShareAlikeLicence(lic),
+        commercialPermitted: !isNonCommercialLicence(lic),
+      },
+    };
   }
 
   return {

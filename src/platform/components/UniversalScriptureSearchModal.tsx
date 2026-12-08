@@ -54,7 +54,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
   initialReligion = 'all',
 }) => {
   const [query, setQuery] = useState(initialQuery);
-  const [selectedReligion, setSelectedReligion] = useState<ReligionId | 'all'>(initialReligion);
+  const [selectedReligion, setSelectedReligion] = useState<ReligionId | 'zoroastrianism' | 'all'>(initialReligion);
   const [selectedMatchType, setSelectedMatchType] = useState<SearchMatchType | 'all'>('all');
   const [results, setResults] = useState<UniversalSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -129,7 +129,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
   // Execute Search
   const executeSearch = async (
     q: string,
-    rel: ReligionId | 'all',
+    rel: ReligionId | 'zoroastrianism' | 'all',
     matchType: SearchMatchType | 'all'
   ) => {
     const trimmed = q.trim();
@@ -153,9 +153,9 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
       setResults(searchResults);
       setRecentSearches(universalScriptureSearchService.getRecentSearches());
 
-      // Phase 5B: Non-blocking external MCP enrichment when online and local corpus has no match
+      // Phase 5B / Complete MCP: Non-blocking external MCP/API enrichment when online
       const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-      if (isOnline && searchResults.length === 0) {
+      if (isOnline && (rel !== 'all' || searchResults.length < 3)) {
         universalScriptureSearchService
           .searchExternalMcp(trimmed, { religion: rel, matchType })
           .then((externalResults) => {
@@ -202,7 +202,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
   };
 
   // Handle Religion Filter Change
-  const handleSelectReligion = (rel: ReligionId | 'all') => {
+  const handleSelectReligion = (rel: ReligionId | 'zoroastrianism' | 'all') => {
     setSelectedReligion(rel);
     if (query.trim()) {
       executeSearch(query, rel, selectedMatchType);
@@ -219,6 +219,11 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
 
   // Direct Bookmark Action
   const handleBookmarkResult = (result: UniversalSearchResult) => {
+    if (result.religion === 'zoroastrianism') {
+      setActionNotice('External Avesta reference — use canonical link to open source.');
+      setTimeout(() => setActionNotice(null), 3000);
+      return;
+    }
     personalLibraryService.addBookmark({
       id: `bm_${result.religion}_${result.collectionId}_${result.chapterNumber || 1}_${result.verseNumber || 1}`,
       religion: result.religion,
@@ -242,6 +247,12 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
 
   // Result Navigation with Zero Audio Autoplay
   const handleSelectResult = (result: UniversalSearchResult) => {
+    if (result.religion === 'zoroastrianism') {
+      if (result.sourceReferenceUrl) {
+        window.open(result.sourceReferenceUrl, '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
     onClose();
     onNavigateToReading(result.religion, {
       collectionId: result.collectionId,
@@ -257,6 +268,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
     ALL_RELIGION_IDS.forEach((r) => {
       counts[r] = results.filter((item) => item.religion === r).length;
     });
+    counts.zoroastrianism = results.filter((item) => item.religion === 'zoroastrianism').length;
     return counts;
   }, [results]);
 
@@ -265,7 +277,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
     []
   );
 
-  const getReligionBadgeColor = (rel: ReligionId) => {
+  const getReligionBadgeColor = (rel: ReligionId | 'zoroastrianism') => {
     switch (rel) {
       case 'islam':
         return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
@@ -281,6 +293,8 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
         return 'bg-orange-500/20 text-orange-300 border-orange-500/40';
       case 'jainism':
         return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+      case 'zoroastrianism':
+        return 'bg-teal-500/20 text-teal-300 border-teal-500/40';
       default:
         return 'bg-slate-500/20 text-slate-300 border-slate-500/40';
     }
@@ -453,6 +467,24 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
                 </button>
               );
             })}
+
+            <button
+              key="zoroastrianism"
+              data-testid="filter-religion-zoroastrianism"
+              onClick={() => handleSelectReligion('zoroastrianism')}
+              className={`px-2.5 py-1 rounded-xl text-xs font-medium whitespace-nowrap transition cursor-pointer flex items-center space-x-1.5 border ${
+                selectedReligion === 'zoroastrianism'
+                  ? 'bg-slate-800 text-gold-400 border-gold-500/60 font-bold'
+                  : 'bg-navy-900/60 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'
+              }`}
+            >
+              <span>Zoroastrianism</span>
+              {hasSearched && (religionCounts.zoroastrianism || 0) > 0 && (
+                <span className="text-[10px] px-1 py-0.2 rounded-full bg-slate-800/80 text-slate-300 font-mono">
+                  {religionCounts.zoroastrianism}
+                </span>
+              )}
+            </button>
           </div>
 
           {/* Match Category Tabs */}

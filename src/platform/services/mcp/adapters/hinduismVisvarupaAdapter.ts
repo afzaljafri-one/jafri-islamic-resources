@@ -49,21 +49,31 @@ export function parseVisvarupaVerseMarkdown(locus: string, md: string): McpAdapt
   const translationText = enMatch ? enMatch[2].trim() : '';
 
   let verifiedLicence: string = 'Unknown';
-  let commercialPermitted = false;
-  const hasRestrictiveTerms =
-    /\bnc\b|\bnd\b|non-commercial|copyright|all rights reserved/i.test(translatorMeta);
-  if (translatorMeta && !hasRestrictiveTerms) {
+  let isVerifiedOpen = false;
+  const hasHardRestrictiveTerms =
+    /\bcopyright\b|all rights reserved|proprietary/i.test(translatorMeta);
+  if (translatorMeta && !hasHardRestrictiveTerms) {
     if (/\bpublic\s+domain\b/i.test(translatorMeta)) {
       verifiedLicence = 'Public Domain';
-      commercialPermitted = true;
+      isVerifiedOpen = true;
     } else if (/\bcc0\b/i.test(translatorMeta)) {
       verifiedLicence = 'CC0';
-      commercialPermitted = true;
+      isVerifiedOpen = true;
+    } else if (/\bcc\s*by-nc-nd(?:-|\s+)4\.0\b/i.test(translatorMeta)) {
+      verifiedLicence = 'CC BY-NC-ND 4.0';
+      isVerifiedOpen = true;
+    } else if (/\bcc\s*by-nc-sa(?:-|\s+)4\.0\b/i.test(translatorMeta)) {
+      verifiedLicence = 'CC BY-NC-SA 4.0';
+      isVerifiedOpen = true;
+    } else if (/\bcc\s*by-nc(?:-|\s+)4\.0\b/i.test(translatorMeta)) {
+      verifiedLicence = 'CC BY-NC 4.0';
+      isVerifiedOpen = true;
     } else if (/\bcc\s*by(?:-|\s+)4\.0\b/i.test(translatorMeta)) {
       verifiedLicence = 'CC BY 4.0';
-      commercialPermitted = true;
+      isVerifiedOpen = true;
     }
   }
+  const commercialPermitted = isVerifiedOpen && !/\bnc\b|non-commercial/i.test(verifiedLicence);
 
   return applyMcpRightsGate({
     id: `mcp_hinduism_visvarupa_${locus.replace(/[^a-z0-9_]/gi, '_')}`,
@@ -84,9 +94,9 @@ export function parseVisvarupaVerseMarkdown(locus: string, md: string): McpAdapt
         ? `Viśvarūpa (CC BY 4.0) • ${translatorMeta}`
         : 'Viśvarūpa Knowledge Graph',
       canonicalUrl,
-      provenanceStatus: commercialPermitted ? 'VERIFIED_OPEN' : 'WITHHELD',
+      provenanceStatus: isVerifiedOpen ? 'VERIFIED_OPEN' : 'WITHHELD',
     },
-    isWithheld: !commercialPermitted,
+    isWithheld: !isVerifiedOpen,
     rawSourceId: 'visvarupa',
   });
 }

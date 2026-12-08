@@ -1,7 +1,7 @@
 // ==============================================================================
-// Phase 5B — MCP Orchestration Service
-// Coordinates Hinduism (Viśvarūpa), Buddhism (Dharma Sources sc-only), and
-// Christianity (PD Bible: KJV, WEB, ASV, BBE). Non-blocking & rights-gated.
+// Phase 5B / Complete Religious MCP Orchestration Service
+// Coordinates all 8 World Traditions with non-blocking async enrichment,
+// free-platform rights gating, and complete attribution/provenance preservation.
 // ==============================================================================
 
 import {
@@ -18,25 +18,43 @@ import { BuddhismDharmaSourcesAdapter } from './adapters/buddhismDharmaSourcesAd
 import { ChristianityPdBibleAdapter } from './adapters/christianityPdBibleAdapter';
 import { JudaismSefariaAdapter } from './adapters/judaismSefariaAdapter';
 import { IslamTafsirMcpAdapter } from './adapters/islamTafsirMcpAdapter';
+import { SikhismBaniDbAdapter } from './adapters/sikhismBaniDbAdapter';
+import { JainismWikisourceAdapter } from './adapters/jainismWikisourceAdapter';
+import { ZoroastrianismAvestaAdapter } from './adapters/zoroastrianismAvestaAdapter';
 import { applyMcpRightsGate } from './mcpRightsGate';
+import { RELIGIOUS_SOURCE_REGISTRY, ReligiousSourceEntry } from './religiousSourceRegistry';
 
 function mapLicenceIdentifier(lic: string): ControlledLicenceIdentifier {
   const norm = lic.trim().toLowerCase();
-  if (norm === 'public domain') return 'Public Domain';
+  if (norm === 'public domain' || norm === 'unlicense') return 'Public Domain';
   if (norm === 'cc0' || norm === 'cc0 1.0') return 'CC0 1.0';
   if (norm === 'cc by 3.0' || norm === 'cc-by-3.0') return 'CC BY 3.0';
-  if (norm === 'cc by 4.0' || norm === 'cc-by-4.0') return 'CC BY 4.0';
-  if (norm === 'cc by-sa 4.0' || norm === 'cc-by-sa') return 'CC BY-SA 4.0';
-  if (norm === 'unlicense') return 'Public Domain';
+  if (norm === 'cc by 4.0' || norm === 'cc-by-4.0' || norm === 'cc by' || norm === 'cc-by') return 'CC BY 4.0';
+  if (norm.includes('by-sa')) return 'CC BY-SA 4.0';
+  if (norm.includes('by-nc')) return 'CC BY-NC 4.0';
+  if (norm === 'nposl-3.0' || norm === 'qfgpl-1.0' || norm === 'mit') return 'Custom Terms';
   return 'Unknown';
 }
 
 function getLanguageCode(tradition: McpApprovedTradition): string {
-  if (tradition === 'hinduism') return 'sa';
-  if (tradition === 'buddhism') return 'pi';
-  if (tradition === 'judaism') return 'he';
-  if (tradition === 'islam') return 'ar';
-  return 'en';
+  switch (tradition) {
+    case 'hinduism':
+      return 'sa';
+    case 'buddhism':
+      return 'pi';
+    case 'judaism':
+      return 'he';
+    case 'islam':
+      return 'ar';
+    case 'sikhism':
+      return 'pa';
+    case 'jainism':
+      return 'pra';
+    case 'zoroastrianism':
+      return 'ae';
+    default:
+      return 'en';
+  }
 }
 
 export function toUniversalSearchResult(item: McpAdapterResult): UniversalSearchResult {
@@ -44,6 +62,13 @@ export function toUniversalSearchResult(item: McpAdapterResult): UniversalSearch
   const tradition = gated.provenance.tradition as McpApprovedTradition;
   const licenceId = mapLicenceIdentifier(gated.provenance.licence);
   const rightsStatus = gated.isWithheld ? 'PERMISSION_REQUIRED' : 'VERIFIED';
+  const policyFlags = [
+    gated.provenance.nonCommercialOnly ? 'Non-Commercial' : null,
+    gated.provenance.noDerivatives ? 'No-Derivatives (Verbatim)' : null,
+    gated.provenance.shareAlike ? 'Share-Alike' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return {
     id: gated.id,
@@ -64,9 +89,16 @@ export function toUniversalSearchResult(item: McpAdapterResult): UniversalSearch
     sourceReferenceUrl: gated.provenance.canonicalUrl,
     exactLicenceIdentifier: licenceId,
     rightsStatus,
-    provenanceNotes: `${gated.provenance.edition} · Licence: ${gated.provenance.licence} · Status: ${gated.provenance.provenanceStatus}`,
+    provenanceNotes: [
+      gated.provenance.edition,
+      `Licence: ${gated.provenance.licence}`,
+      policyFlags || null,
+      `Status: ${gated.provenance.provenanceStatus}`,
+    ]
+      .filter(Boolean)
+      .join(' · '),
     primaryTranslationRights: {
-      componentName: 'External MCP Translation',
+      componentName: 'External MCP / Open API Translation',
       rightsStatus,
       exactLicenceIdentifier: licenceId,
       rightsHolderOrPublisher: gated.provenance.translator,
@@ -84,14 +116,21 @@ export class McpOrchestratorService {
     this.adapters = adapters ?? [
       new HinduismVisvarupaAdapter(),
       new BuddhismDharmaSourcesAdapter(),
+      new IslamTafsirMcpAdapter(),
       new ChristianityPdBibleAdapter(),
       new JudaismSefariaAdapter(),
-      new IslamTafsirMcpAdapter(),
+      new SikhismBaniDbAdapter(),
+      new JainismWikisourceAdapter(),
+      new ZoroastrianismAvestaAdapter(),
     ];
   }
 
   public getAdapterStatuses(): McpAdapterStatus[] {
     return this.adapters.map((a) => a.getStatus());
+  }
+
+  public getSourceRegistry(): ReligiousSourceEntry[] {
+    return RELIGIOUS_SOURCE_REGISTRY;
   }
 
   public async search(

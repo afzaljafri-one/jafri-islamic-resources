@@ -54,7 +54,7 @@ export interface ComponentRightsRecord {
  */
 export interface UniversalSearchResult {
   id: string; // Unique result identifier, e.g. "search_islam_quran_2_255"
-  religion: ReligionId;
+  religion: ReligionId | 'zoroastrianism';
   collectionId: string;
   collectionTitle: string;
   readingId?: string;
@@ -121,7 +121,7 @@ export interface ParsedReference {
  * Query Filters
  */
 export interface SearchFilterOptions {
-  religion?: ReligionId | 'all';
+  religion?: ReligionId | 'zoroastrianism' | 'all';
   matchType?: SearchMatchType | 'all';
   collectionId?: string;
   languageCode?: string;
