@@ -17,6 +17,7 @@ export interface McpTextContent {
 
 export interface McpToolCallPayload {
   content?: McpTextContent[];
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 

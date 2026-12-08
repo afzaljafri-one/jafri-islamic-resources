@@ -16,6 +16,7 @@ import { createTimeoutAbortSignal } from '../mcpClient';
 import { applyMcpRightsGate } from '../mcpRightsGate';
 
 const SEFARIA_V3_BASE = 'https://www.sefaria.org/api/v3/texts';
+const SEFARIA_SEARCH_URL = 'https://www.sefaria.org/api/search-wrapper';
 
 const APPROVED_SEFARIA_LICENCES = new Map<string, string>([
   ['public domain', 'Public Domain'],
@@ -31,6 +32,18 @@ const APPROVED_SEFARIA_LICENCES = new Map<string, string>([
   ['cc by-sa', 'CC BY-SA 4.0'],
   ['cc-by-sa-4.0', 'CC BY-SA 4.0'],
   ['cc by-sa 4.0', 'CC BY-SA 4.0'],
+  ['cc-by-nc', 'CC BY-NC 4.0'],
+  ['cc by-nc', 'CC BY-NC 4.0'],
+  ['cc-by-nc-3.0', 'CC BY-NC 3.0'],
+  ['cc by-nc 3.0', 'CC BY-NC 3.0'],
+  ['cc-by-nc-4.0', 'CC BY-NC 4.0'],
+  ['cc by-nc 4.0', 'CC BY-NC 4.0'],
+  ['cc-by-nc-sa', 'CC BY-NC-SA 4.0'],
+  ['cc by-nc-sa', 'CC BY-NC-SA 4.0'],
+  ['cc-by-nc-sa-4.0', 'CC BY-NC-SA 4.0'],
+  ['cc by-nc-sa 4.0', 'CC BY-NC-SA 4.0'],
+  ['cc-by-nc-nd', 'CC BY-NC-ND 4.0'],
+  ['cc by-nc-nd', 'CC BY-NC-ND 4.0'],
 ]);
 
 export interface SefariaV3Version {
@@ -46,7 +59,7 @@ export interface SefariaV3Version {
 export function normalizeSefariaLicence(rawLicence?: string): string | null {
   if (!rawLicence) return null;
   const trimmed = rawLicence.trim().toLowerCase();
-  if (!trimmed || /\bnc\b/i.test(trimmed) || /\bnd\b/i.test(trimmed) || /copyright/i.test(trimmed)) {
+  if (!trimmed || /copyright/i.test(trimmed) || /all rights reserved/i.test(trimmed)) {
     return null;
   }
   return APPROVED_SEFARIA_LICENCES.get(trimmed) || null;
@@ -119,7 +132,8 @@ export function filterAndNormalizeSefariaVersions(
           translator,
           edition: editionTitle,
           licence: approvedLicence,
-          commercialPermitted: true,
+          commercialPermitted: !/\bnc\b|non-commercial/i.test(approvedLicence),
+          nonCommercialOnly: /\bnc\b|non-commercial/i.test(approvedLicence),
           attributionText: `${editionTitle} via Sefaria (${approvedLicence})`,
           canonicalUrl,
           provenanceStatus: 'VERIFIED_OPEN',
@@ -153,16 +167,85 @@ export class JudaismSefariaAdapter implements IMcpTraditionAdapter {
   }
 
   public async search(query: string, options: McpSearchOptions = {}): Promise<McpAdapterResponse> {
-    if (!looksLikeSefariaRef(query)) {
-      return { results: [], status: 'empty' };
-    }
-
-    const refSlug = encodeURIComponent(query.trim().replace(/\s+/g, '.'));
-    const url = `${SEFARIA_V3_BASE}/${refSlug}?version=${encodeURIComponent('english|all')}`;
-
-    const { signal, cleanup } = createTimeoutAbortSignal(5000, options.signal);
+    const { signal, cleanup } = createTimeoutAbortSignal(5500, options.signal);
 
     try {
+      if (!looksLikeSefariaRef(query)) {
+        const limit = Math.min(options.limit ?? 3, 5);
+        const searchResp = await fetch(SEFARIA_SEARCH_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: query.trim(), size: limit, type: 'text' }),
+          signal,
+        });
+        if (!searchResp.ok) {
+          return { results: [], status: 'error', errorMessage: `HTTP ${searchResp.status}` };
+        }
+        const searchData = (await searchResp.json()) as {
+          hits?: { hits?: Array<{ _id?: string; highlight?: { exact?: string[] } }> };
+        };
+        const hits = (searchData.hits?.hits || []).slice(0, Math.min(limit, 3));
+        if (hits.length === 0) {
+          return { results: [], status: 'empty' };
+        }
+
+        const resolvedBatches = await Promise.allSettled(
+          hits.map(async (h, i): Promise<McpAdapterResult> => {
+            const rawId = (h._id || `Sefaria Hit ${i + 1}`).split('(')[0].trim();
+            const canonicalUrl = `https://www.sefaria.org/${encodeURIComponent(rawId.replace(/\s+/g, '.'))}`;
+            const refUrl = `${SEFARIA_V3_BASE}/${encodeURIComponent(rawId.replace(/\s+/g, '.'))}?version=${encodeURIComponent('english|all')}`;
+
+            try {
+              const v3Resp = await fetch(refUrl, { signal });
+              if (v3Resp.ok) {
+                const v3Data = (await v3Resp.json()) as { ref?: string; versions?: SefariaV3Version[] };
+                const versions = Array.isArray(v3Data.versions) ? v3Data.versions : [];
+                const verified = filterAndNormalizeSefariaVersions(v3Data.ref || rawId, versions);
+                const open = verified.find((v) => !v.isWithheld);
+                if (open) {
+                  return open;
+                }
+                if (verified.length > 0) {
+                  return verified[0];
+                }
+              }
+            } catch {
+              // Fall through to strict withhold when edition licence cannot be verified
+            }
+
+            return applyMcpRightsGate({
+              id: `mcp_judaism_sefaria_unverified_${i}_${rawId.replace(/[^a-z0-9]/gi, '_').slice(0, 24)}`,
+              title: `${rawId} — Sefaria (Link Only)`,
+              originalText: '',
+              translationText: '',
+              provenance: {
+                tradition: 'judaism',
+                canonicalRef: rawId,
+                originalLanguage: 'Biblical / Rabbinic Hebrew',
+                translationTitle: rawId,
+                translator: 'Unverified Sefaria Edition',
+                edition: 'Sefaria Search Index',
+                licence: 'Unknown',
+                commercialPermitted: false,
+                attributionText: `Sefaria (https://www.sefaria.org) · ${rawId}`,
+                canonicalUrl,
+                provenanceStatus: 'WITHHELD',
+              },
+              isWithheld: true,
+              rawSourceId: 'sefaria',
+            });
+          })
+        );
+
+        const results: McpAdapterResult[] = [];
+        for (const r of resolvedBatches) {
+          if (r.status === 'fulfilled') results.push(r.value);
+        }
+        return results.length > 0 ? { results, status: 'ok' } : { results: [], status: 'empty' };
+      }
+
+      const refSlug = encodeURIComponent(query.trim().replace(/\s+/g, '.'));
+      const url = `${SEFARIA_V3_BASE}/${refSlug}?version=${encodeURIComponent('english|all')}`;
       const resp = await fetch(url, { signal });
       if (resp.status === 404) {
         return { results: [], status: 'empty' };

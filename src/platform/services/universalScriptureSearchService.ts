@@ -3851,7 +3851,11 @@ export class UniversalScriptureSearchService {
     });
 
     // Save query to recent searches
-    this.saveRecentSearch(rawQuery, options.religion !== 'all' ? options.religion : undefined, filtered.length);
+    const recentRel =
+      options.religion && options.religion !== 'all' && options.religion !== 'zoroastrianism'
+        ? options.religion
+        : undefined;
+    this.saveRecentSearch(rawQuery, recentRel, filtered.length);
 
     // Enrich all results with explicit, isolated component-level rights (Phase 6.3.5)
     filtered = filtered.map((item) => this.enrichResultRights(item));

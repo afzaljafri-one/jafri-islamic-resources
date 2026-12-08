@@ -1,5 +1,5 @@
 // ==============================================================================
-// Phase 5B — Core MCP Adapter Types & Provenance Contracts
+// Phase 5B / Complete Religious MCP — Core Adapter Types & Provenance Contracts
 // Jafri Sacred Library — Isolated External Knowledge Connectors
 // ==============================================================================
 
@@ -10,7 +10,12 @@ export type McpApprovedTradition =
   | 'buddhism'
   | 'christianity'
   | 'judaism'
-  | 'islam';
+  | 'islam'
+  | 'sikhism'
+  | 'jainism'
+  | 'zoroastrianism';
+
+export type SearchTraditionId = ReligionId | 'zoroastrianism';
 
 export type McpProvenanceStatus =
   | 'VERIFIED_OPEN'
@@ -19,7 +24,7 @@ export type McpProvenanceStatus =
   | 'WITHHELD';
 
 export interface McpProvenanceEnvelope {
-  tradition: ReligionId;
+  tradition: SearchTraditionId;
   canonicalRef: string;
   originalLanguage: string;
   translationTitle: string;
@@ -27,6 +32,9 @@ export interface McpProvenanceEnvelope {
   edition: string;
   licence: string;
   commercialPermitted: boolean;
+  nonCommercialOnly?: boolean;
+  noDerivatives?: boolean;
+  shareAlike?: boolean;
   attributionText: string;
   canonicalUrl: string;
   provenanceStatus: McpProvenanceStatus;
@@ -47,10 +55,12 @@ export interface McpAdapterResult {
 export interface McpAdapterStatus {
   tradition: McpApprovedTradition;
   providerName: string;
-  transport: 'streamable_http' | 'rest_public_domain';
+  transport: 'streamable_http' | 'rest_public_domain' | 'rest_open_api' | 'hybrid_mcp_rest';
   endpoint: string;
   remoteExecutionBlockedFromBrowser: boolean;
   blockedReason?: string;
+  tools?: string[];
+  collections?: string[];
 }
 
 export interface McpSearchOptions {
