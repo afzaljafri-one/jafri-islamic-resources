@@ -83,7 +83,15 @@ export default {
     }
 
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    if (isRateLimited(ip)) {
+    if (env?.MCP_RATE_LIMITER && typeof env.MCP_RATE_LIMITER.limit === 'function') {
+      const { success } = await env.MCP_RATE_LIMITER.limit({ key: ip });
+      if (!success) {
+        return new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
+          status: 429,
+          headers: { ...headers, 'Content-Type': 'application/json', 'Retry-After': '60' },
+        });
+      }
+    } else if (isRateLimited(ip)) {
       return new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
         status: 429,
         headers: { ...headers, 'Content-Type': 'application/json', 'Retry-After': '60' },
