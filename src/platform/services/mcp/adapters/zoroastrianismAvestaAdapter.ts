@@ -1,7 +1,7 @@
 // ==============================================================================
 // Complete Religious MCP — Zoroastrianism Avesta Wikisource Adapter
 // Connects to https://en.wikisource.org/w/api.php?origin=* (CORS verified).
-// Performs actual passage retrieval via `prop=extracts` (not search snippets)
+// Performs actual passage retrieval via `action=parse&prop=text` (not snippets)
 // for Sacred Books of the East Zend-Avesta (Darmesteter & Mills, Public Domain).
 // ==============================================================================
 
@@ -14,6 +14,7 @@ import {
 } from '../../../types/mcp';
 import { createTimeoutAbortSignal } from '../mcpClient';
 import { applyMcpRightsGate } from '../mcpRightsGate';
+import { extractWikisourcePassageFromHtml } from './jainismWikisourceAdapter';
 
 const WIKISOURCE_API = 'https://en.wikisource.org/w/api.php';
 
@@ -27,7 +28,7 @@ export class ZoroastrianismAvestaAdapter implements IMcpTraditionAdapter {
       transport: 'rest_public_domain',
       endpoint: WIKISOURCE_API,
       remoteExecutionBlockedFromBrowser: false,
-      tools: ['action=query&list=search&origin=*', 'action=query&prop=extracts&origin=*'],
+      tools: ['action=query&list=search&origin=*', 'action=parse&prop=text&origin=*'],
       collections: ['Yasna & Gathas', 'Vendidad', 'Visperad', 'Sirozas & Yashts'],
     };
   }
@@ -36,8 +37,8 @@ export class ZoroastrianismAvestaAdapter implements IMcpTraditionAdapter {
     const trimmed = query.trim();
     if (!trimmed) return { results: [], status: 'empty' };
 
-    const { signal, cleanup } = createTimeoutAbortSignal(6500, options.signal);
-    const limit = Math.min(options.limit ?? 2, 3);
+    const { signal, cleanup } = createTimeoutAbortSignal(7000, options.signal);
+    const limit = Math.min(options.limit ?? 2, 2);
 
     try {
       const srsearch = `Zend-Avesta ${trimmed}`;
@@ -60,26 +61,22 @@ export class ZoroastrianismAvestaAdapter implements IMcpTraditionAdapter {
         return { results: [], status: 'empty' };
       }
 
-      const pageIds = hits.map((h) => h.pageid).join('|');
-      const extractUrl = `${WIKISOURCE_API}?action=query&prop=extracts&explaintext=true&exchars=1600&pageids=${pageIds}&format=json&origin=*`;
-      const extractResp = await fetch(extractUrl, { signal });
-      if (!extractResp.ok) {
-        return { results: [], status: 'error', errorMessage: `HTTP ${extractResp.status}` };
-      }
+      const settled = await Promise.allSettled(
+        hits.map(async (h): Promise<McpAdapterResult | null> => {
+          const parseUrl = `${WIKISOURCE_API}?action=parse&pageid=${h.pageid}&prop=text&format=json&origin=*`;
+          const pResp = await fetch(parseUrl, { signal });
+          if (!pResp.ok) return null;
+          const pData = (await pResp.json()) as {
+            parse?: { text?: { '*'?: string } };
+            query?: { pages?: Record<string, { extract?: string }> };
+          };
+          const rawHtml = pData.parse?.text?.['*'] || '';
+          const passage = rawHtml
+            ? extractWikisourcePassageFromHtml(rawHtml)
+            : (pData.query?.pages?.[String(h.pageid)]?.extract || '').trim();
+          if (!passage) return null;
 
-      const extractData = (await extractResp.json()) as {
-        query?: { pages?: Record<string, { pageid: number; title: string; extract?: string }> };
-      };
-      const pages = extractData.query?.pages || {};
-      const results: McpAdapterResult[] = [];
-
-      for (const h of hits) {
-        const page = pages[String(h.pageid)];
-        const passage = (page?.extract || '').trim();
-        if (!passage) continue;
-
-        results.push(
-          applyMcpRightsGate({
+          return applyMcpRightsGate({
             id: `mcp_zoroastrianism_avesta_${h.pageid}`,
             title: h.title,
             originalText: '',
@@ -99,10 +96,14 @@ export class ZoroastrianismAvestaAdapter implements IMcpTraditionAdapter {
             },
             isWithheld: false,
             rawSourceId: 'wikisource_avesta',
-          })
-        );
-      }
+          });
+        })
+      );
 
+      const results: McpAdapterResult[] = [];
+      for (const s of settled) {
+        if (s.status === 'fulfilled' && s.value) results.push(s.value);
+      }
       return results.length > 0 ? { results, status: 'ok' } : { results: [], status: 'empty' };
     } catch (err) {
       return {

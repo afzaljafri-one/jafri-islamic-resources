@@ -29,7 +29,11 @@ export function isApprovedPdTranslation(translationId: string): boolean {
 }
 
 function looksLikeBibleCitation(query: string): boolean {
-  return /^[1-3]?\s*[a-zA-Z]+\s+\d+:\d+(?:-\d+)?$/.test(query.trim());
+  const trimmed = query.trim();
+  if (/^(?:quran|qur'an|surah|gita|bhagavad|sutra|yasna)\b/i.test(trimmed)) {
+    return false;
+  }
+  return /^[1-3]?\s*[a-zA-Z]+\s+\d+:\d+(?:-\d+)?$/.test(trimmed);
 }
 
 export class ChristianityPdBibleAdapter implements IMcpTraditionAdapter {

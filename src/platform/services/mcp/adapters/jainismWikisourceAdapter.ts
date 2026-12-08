@@ -1,7 +1,7 @@
 // ==============================================================================
 // Complete Religious MCP — Jainism Wikisource Adapter
 // Connects to https://en.wikisource.org/w/api.php?origin=* (CORS verified).
-// Performs actual passage retrieval via `prop=extracts` (not search snippets)
+// Performs actual passage retrieval via `action=parse&prop=text` (not snippets)
 // for Sacred Books of the East Jaina Sutras (Hermann Jacobi, Public Domain).
 // ==============================================================================
 
@@ -17,6 +17,20 @@ import { applyMcpRightsGate } from '../mcpRightsGate';
 
 const WIKISOURCE_API = 'https://en.wikisource.org/w/api.php';
 
+export function extractWikisourcePassageFromHtml(html: string, maxChars: number = 1400): string {
+  const withoutBlocks = html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ');
+  const pMatches = [...withoutBlocks.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+    .map((m) => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((t) => t.length > 40);
+  const combined =
+    pMatches.length > 0
+      ? pMatches.join(' ')
+      : withoutBlocks.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return combined.slice(0, maxChars).trim();
+}
+
 export class JainismWikisourceAdapter implements IMcpTraditionAdapter {
   public readonly tradition = 'jainism' as const;
 
@@ -27,7 +41,7 @@ export class JainismWikisourceAdapter implements IMcpTraditionAdapter {
       transport: 'rest_public_domain',
       endpoint: WIKISOURCE_API,
       remoteExecutionBlockedFromBrowser: false,
-      tools: ['action=query&list=search&origin=*', 'action=query&prop=extracts&origin=*'],
+      tools: ['action=query&list=search&origin=*', 'action=parse&prop=text&origin=*'],
       collections: ['Acharanga Sutra', 'Kalpa Sutra', 'Uttaradhyayana Sutra', 'Sutrakritanga'],
     };
   }
@@ -36,8 +50,8 @@ export class JainismWikisourceAdapter implements IMcpTraditionAdapter {
     const trimmed = query.trim();
     if (!trimmed) return { results: [], status: 'empty' };
 
-    const { signal, cleanup } = createTimeoutAbortSignal(6500, options.signal);
-    const limit = Math.min(options.limit ?? 2, 3);
+    const { signal, cleanup } = createTimeoutAbortSignal(7000, options.signal);
+    const limit = Math.min(options.limit ?? 2, 2);
 
     try {
       const srsearch = `Jaina Sutras ${trimmed}`;
@@ -60,26 +74,22 @@ export class JainismWikisourceAdapter implements IMcpTraditionAdapter {
         return { results: [], status: 'empty' };
       }
 
-      const pageIds = hits.map((h) => h.pageid).join('|');
-      const extractUrl = `${WIKISOURCE_API}?action=query&prop=extracts&explaintext=true&exchars=1600&pageids=${pageIds}&format=json&origin=*`;
-      const extractResp = await fetch(extractUrl, { signal });
-      if (!extractResp.ok) {
-        return { results: [], status: 'error', errorMessage: `HTTP ${extractResp.status}` };
-      }
+      const settled = await Promise.allSettled(
+        hits.map(async (h): Promise<McpAdapterResult | null> => {
+          const parseUrl = `${WIKISOURCE_API}?action=parse&pageid=${h.pageid}&prop=text&format=json&origin=*`;
+          const pResp = await fetch(parseUrl, { signal });
+          if (!pResp.ok) return null;
+          const pData = (await pResp.json()) as {
+            parse?: { text?: { '*'?: string } };
+            query?: { pages?: Record<string, { extract?: string }> };
+          };
+          const rawHtml = pData.parse?.text?.['*'] || '';
+          const passage = rawHtml
+            ? extractWikisourcePassageFromHtml(rawHtml)
+            : (pData.query?.pages?.[String(h.pageid)]?.extract || '').trim();
+          if (!passage) return null;
 
-      const extractData = (await extractResp.json()) as {
-        query?: { pages?: Record<string, { pageid: number; title: string; extract?: string }> };
-      };
-      const pages = extractData.query?.pages || {};
-      const results: McpAdapterResult[] = [];
-
-      for (const h of hits) {
-        const page = pages[String(h.pageid)];
-        const passage = (page?.extract || '').trim();
-        if (!passage) continue;
-
-        results.push(
-          applyMcpRightsGate({
+          return applyMcpRightsGate({
             id: `mcp_jainism_wikisource_${h.pageid}`,
             title: h.title,
             originalText: '',
@@ -99,10 +109,14 @@ export class JainismWikisourceAdapter implements IMcpTraditionAdapter {
             },
             isWithheld: false,
             rawSourceId: 'wikisource_jainism',
-          })
-        );
-      }
+          });
+        })
+      );
 
+      const results: McpAdapterResult[] = [];
+      for (const s of settled) {
+        if (s.status === 'fulfilled' && s.value) results.push(s.value);
+      }
       return results.length > 0 ? { results, status: 'ok' } : { results: [], status: 'empty' };
     } catch (err) {
       return {
