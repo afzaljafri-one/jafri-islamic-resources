@@ -1,30 +1,51 @@
 #!/usr/bin/env node
 // ==============================================================================
 // Isolated Religious MCP Gateway (Node.js HTTP + STDIO-to-HTTP Bridge)
-// Does NOT modify the existing Jafri Sacred Library backend.
-// Routes:
-//   POST /dharma/mcp  -> Relays to https://dharma-sources.gyatsodawa.com/mcp
-//                        without browser Origin header (resolves HTTP 403).
-//   POST /tafsir/mcp  -> Relays to https://mcp.tafsir.net/mcp OR bridges to
-//                        local persistent `uvx tafsir-mcp` STDIO subprocess
-//                        when TAFSIR_MCP_MODE=stdio.
-//   GET  /health      -> Returns gateway health status.
+// Hardened: strict Origin allowlist (HTTP 403), per-IP rate limiting (HTTP 429),
+// 64 KB max body (HTTP 413), 12s upstream timeout + cancellation, safe errors.
+// Does NOT require a permanent browser-side token or modify the app backend.
 // ==============================================================================
 
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 
 const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
+const MAX_BODY_BYTES = 64 * 1024;
+const UPSTREAM_TIMEOUT_MS = 12_000;
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = Number(process.env.RATE_MAX_REQUESTS || 60);
+
 const ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS || 'https://afzaljafri-one.github.io,http://localhost:5173,http://localhost:4173,http://127.0.0.1:4173')
+  (
+    process.env.ALLOWED_ORIGINS ||
+    'https://afzaljafri-one.github.io,http://localhost:5173,http://localhost:4173,http://127.0.0.1:4173'
+  )
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
 );
-const GATEWAY_TOKEN = (process.env.MCP_GATEWAY_TOKEN || '').trim();
+
 const TAFSIR_MODE = (process.env.TAFSIR_MCP_MODE || 'http').toLowerCase(); // 'http' | 'stdio'
 const DHARMA_UPSTREAM = 'https://dharma-sources.gyatsodawa.com/mcp';
 const TAFSIR_UPSTREAM = 'https://mcp.tafsir.net/mcp';
+
+// In-memory sliding-window per-IP rate limiter
+const ipBuckets = new Map();
+function isRateLimited(ip) {
+  const now = Date.now();
+  const prev = (ipBuckets.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (prev.length >= RATE_MAX_REQUESTS) {
+    ipBuckets.set(ip, prev);
+    return true;
+  }
+  prev.push(now);
+  ipBuckets.set(ip, prev);
+  if (ipBuckets.size > 5000) {
+    ipBuckets.clear();
+  }
+  return false;
+}
 
 // Persistent STDIO bridge state for tafsir-mcp when TAFSIR_MCP_MODE=stdio
 let tafsirProc = null;
@@ -58,7 +79,7 @@ function ensureTafsirStdioProcess() {
     tafsirProc = null;
     for (const [, pending] of pendingStdioRequests) {
       clearTimeout(pending.timer);
-      pending.reject(new Error('tafsir-mcp STDIO process exited'));
+      pending.reject(new Error('STDIO process exited'));
     }
     pendingStdioRequests.clear();
   });
@@ -75,69 +96,113 @@ async function callTafsirStdio(bodyStr) {
   const responseMsg = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingStdioRequests.delete(payload.id);
-      reject(new Error('Tafsir STDIO request timed out'));
-    }, 15000);
+      reject(new Error('Upstream STDIO timeout'));
+    }, UPSTREAM_TIMEOUT_MS);
     pendingStdioRequests.set(payload.id, { resolve, reject, timer });
     proc.stdin.write(`${JSON.stringify(payload)}\n`);
   });
   return { status: 200, body: JSON.stringify(responseMsg) };
 }
 
-function getCorsHeaders(origin) {
-  const allowedOrigin = origin && ALLOWED_ORIGINS.has(origin) ? origin : 'https://afzaljafri-one.github.io';
-  return {
-    'Access-Control-Allow-Origin': allowedOrigin,
+function buildCorsHeaders(origin) {
+  const headers = {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
     'Access-Control-Expose-Headers': 'Mcp-Session-Id',
     Vary: 'Origin',
   };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
 }
 
-function readBody(req) {
+class PayloadTooLargeError extends Error {}
+
+function readBodyBounded(req, maxBytes) {
   return new Promise((resolve, reject) => {
+    const declaredLen = Number(req.headers['content-length'] || 0);
+    if (declaredLen > maxBytes) {
+      reject(new PayloadTooLargeError('Request body too large'));
+      return;
+    }
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new PayloadTooLargeError('Request body too large'));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
 
 async function relayHttpMcp(upstreamUrl, req, res, corsHeaders) {
-  const body = await readBody(req);
-  const headers = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream',
-  };
-  if (req.headers['mcp-session-id']) {
-    headers['Mcp-Session-Id'] = String(req.headers['mcp-session-id']);
+  const body = await readBodyBounded(req, MAX_BODY_BYTES);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Upstream timeout')), UPSTREAM_TIMEOUT_MS);
+  const onClientClose = () => controller.abort(new Error('Client disconnected'));
+  req.on('close', onClientClose);
+
+  try {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    if (req.headers['mcp-session-id']) {
+      headers['Mcp-Session-Id'] = String(req.headers['mcp-session-id']);
+    }
+
+    const upstreamResp = await fetch(upstreamUrl, {
+      method: 'POST',
+      headers,
+      body,
+      signal: controller.signal,
+    });
+
+    const respHeaders = {
+      ...corsHeaders,
+      'Content-Type': upstreamResp.headers.get('content-type') || 'application/json',
+    };
+    const sid = upstreamResp.headers.get('mcp-session-id');
+    if (sid) respHeaders['Mcp-Session-Id'] = sid;
+
+    const text = await upstreamResp.text();
+    res.writeHead(upstreamResp.status, respHeaders);
+    res.end(text);
+  } finally {
+    clearTimeout(timer);
+    req.off('close', onClientClose);
   }
-
-  const upstreamResp = await fetch(upstreamUrl, {
-    method: 'POST',
-    headers,
-    body,
-  });
-
-  const respHeaders = {
-    ...corsHeaders,
-    'Content-Type': upstreamResp.headers.get('content-type') || 'application/json',
-  };
-  const sid = upstreamResp.headers.get('mcp-session-id');
-  if (sid) respHeaders['Mcp-Session-Id'] = sid;
-
-  const text = await upstreamResp.text();
-  res.writeHead(upstreamResp.status, respHeaders);
-  res.end(text);
 }
 
 const server = http.createServer(async (req, res) => {
-  const origin = req.headers.origin ? String(req.headers.origin) : undefined;
-  const corsHeaders = getCorsHeaders(origin);
+  const origin = req.headers.origin ? String(req.headers.origin).trim() : undefined;
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    res.writeHead(403, { 'Content-Type': 'application/json', Vary: 'Origin' });
+    res.end(JSON.stringify({ error: 'Origin not allowed' }));
+    return;
+  }
+
+  const corsHeaders = buildCorsHeaders(origin);
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204, corsHeaders);
     res.end();
+    return;
+  }
+
+  const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+    .split(',')[0]
+    .trim();
+  if (isRateLimited(clientIp)) {
+    res.writeHead(429, { ...corsHeaders, 'Content-Type': 'application/json', 'Retry-After': '60' });
+    res.end(JSON.stringify({ error: 'Rate limit exceeded' }));
     return;
   }
 
@@ -156,15 +221,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (GATEWAY_TOKEN) {
-    const auth = String(req.headers.authorization || '');
-    if (auth !== `Bearer ${GATEWAY_TOKEN}`) {
-      res.writeHead(401, { ...corsHeaders, 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Unauthorized gateway token' }));
-      return;
-    }
-  }
-
   try {
     if (req.method === 'POST' && urlPath === '/dharma/mcp') {
       await relayHttpMcp(DHARMA_UPSTREAM, req, res, corsHeaders);
@@ -173,7 +229,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && urlPath === '/tafsir/mcp') {
       if (TAFSIR_MODE === 'stdio') {
-        const body = await readBody(req);
+        const body = await readBodyBounded(req, MAX_BODY_BYTES);
         const result = await callTafsirStdio(body);
         res.writeHead(result.status, { ...corsHeaders, 'Content-Type': 'application/json' });
         res.end(result.body);
@@ -186,11 +242,17 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404, { ...corsHeaders, 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
   } catch (err) {
-    res.writeHead(502, { ...corsHeaders, 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Upstream gateway error' }));
+    if (err instanceof PayloadTooLargeError) {
+      res.writeHead(413, { ...corsHeaders, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Request payload too large' }));
+      return;
+    }
+    const isTimeout = err instanceof Error && /timeout|abort/i.test(err.message);
+    res.writeHead(isTimeout ? 504 : 502, { ...corsHeaders, 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: isTimeout ? 'Upstream request timed out' : 'Upstream gateway error' }));
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Jafri Religious MCP Gateway listening on http://127.0.0.1:${PORT} (tafsirMode=${TAFSIR_MODE})`);
+server.listen(PORT, HOST, () => {
+  console.log(`Jafri Religious MCP Gateway listening on http://${HOST}:${PORT} (tafsirMode=${TAFSIR_MODE})`);
 });

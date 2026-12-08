@@ -15,6 +15,7 @@ import { McpHttpClient } from '../mcpClient';
 import { applyMcpRightsGate } from '../mcpRightsGate';
 
 const VISVARUPA_MCP_URL = 'https://visvarupa.vercel.app/api/mcp';
+const VEDICSCRIPTURES_API_BASE = 'https://vedicscriptures.github.io/slok';
 
 function extractLocusFromQuery(query: string): string | null {
   const trimmed = query.trim();
@@ -26,6 +27,59 @@ function extractLocusFromQuery(query: string): string | null {
     return `bg:${gitaMatch[1]}.${gitaMatch[2]}`;
   }
   return null;
+}
+
+export async function fetchVedicScripturesGitaFallback(
+  ch: string,
+  verse: string,
+  externalSignal?: AbortSignal
+): Promise<McpAdapterResult | null> {
+  const url = `${VEDICSCRIPTURES_API_BASE}/${encodeURIComponent(ch)}/${encodeURIComponent(verse)}/`;
+  const resp = await fetch(url, { signal: externalSignal });
+  if (!resp.ok) return null;
+
+  const data = (await resp.json()) as {
+    chapter?: number;
+    verse?: number;
+    slok?: string;
+    transliteration?: string;
+    siva?: { author?: string; et?: string };
+    gambir?: { author?: string; et?: string };
+    adi?: { author?: string; et?: string };
+  };
+
+  const enText = (data.siva?.et || data.gambir?.et || data.adi?.et || '').trim();
+  const slok = (data.slok || '').trim();
+  if (!slok && !enText) return null;
+
+  const translator = data.siva?.et
+    ? data.siva.author || 'Swami Sivananda'
+    : data.gambir?.et
+      ? data.gambir.author || 'Swami Gambirananda'
+      : data.adi?.author || 'Swami Adidevananda';
+
+  return applyMcpRightsGate({
+    id: `mcp_hinduism_vedicscriptures_bg_${ch}_${verse}`,
+    title: `Bhagavad Gita ${ch}:${verse}`,
+    originalText: slok,
+    transliterationText: (data.transliteration || '').trim() || undefined,
+    translationText: enText || slok,
+    provenance: {
+      tradition: 'hinduism',
+      canonicalRef: `bg:${ch}.${verse}`,
+      originalLanguage: 'Sanskrit',
+      translationTitle: `Bhagavad Gita ${ch}:${verse} (${translator})`,
+      translator,
+      edition: 'VedicScriptures Bhagavad Gita API',
+      licence: 'Public Domain',
+      commercialPermitted: true,
+      attributionText: `VedicScriptures (https://vedicscriptures.github.io) · ${translator} (Public Domain)`,
+      canonicalUrl: url,
+      provenanceStatus: 'VERIFIED_OPEN',
+    },
+    isWithheld: false,
+    rawSourceId: 'vedicscriptures',
+  });
 }
 
 export function parseVisvarupaVerseMarkdown(locus: string, md: string): McpAdapterResult | null {
@@ -153,17 +207,30 @@ export class HinduismVisvarupaAdapter implements IMcpTraditionAdapter {
     const locus = extractLocusFromQuery(query);
     if (locus) {
       const rpc = await this.client.callTool('get_verse', { locus }, options.signal);
+      if (rpc.ok && !rpc.data?.isError) {
+        const text = (rpc.data?.content || []).map((c) => c.text || '').join('\n');
+        const parsed = parseVisvarupaVerseMarkdown(locus, text);
+        if (parsed) {
+          return { results: [parsed], status: 'ok' };
+        }
+      }
+
+      const bgMatch = /^bg:(\d+)\.(\d+)$/.exec(locus);
+      if (bgMatch) {
+        try {
+          const fallback = await fetchVedicScripturesGitaFallback(bgMatch[1], bgMatch[2], options.signal);
+          if (fallback) {
+            return { results: [fallback], status: 'ok' };
+          }
+        } catch {
+          // Fall through to original error/empty status
+        }
+      }
+
       if (!rpc.ok) {
         return { results: [], status: 'error', errorMessage: rpc.error };
       }
-      const text = (rpc.data?.content || []).map((c) => c.text || '').join('\n');
-      if (rpc.data?.isError) {
-        return { results: [], status: 'empty' };
-      }
-      const parsed = parseVisvarupaVerseMarkdown(locus, text);
-      return parsed
-        ? { results: [parsed], status: 'ok' }
-        : { results: [], status: 'empty' };
+      return { results: [], status: 'empty' };
     }
 
     const rpc = await this.client.callTool(

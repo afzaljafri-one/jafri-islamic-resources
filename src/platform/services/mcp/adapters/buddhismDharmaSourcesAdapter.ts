@@ -128,6 +128,129 @@ export function validateAndNormalizeDharmaResult(params: {
   });
 }
 
+export interface DharmaFetchStructuredRecord {
+  id?: string;
+  title?: string;
+  url?: string;
+  text?: string;
+  metadata?: {
+    source?: string;
+    textStatus?: 'included' | 'withheld';
+    textStatusReason?: string;
+    nextId?: string;
+    segments?: Array<{ ref?: string; text?: string; root?: string }>;
+    citation?: {
+      reference?: string;
+      workTitle?: string;
+      language?: string;
+      translator?: string;
+      edition?: string;
+      url?: string;
+      source?: string;
+      license?: { id?: string; name?: string; url?: string };
+    };
+  };
+}
+
+export interface DharmaSearchStructuredItem {
+  id: string;
+  title: string;
+  url: string;
+  kind?: string;
+  source: string;
+  language?: string;
+  translator?: string;
+  snippet?: string;
+}
+
+export function parseDharmaFetchRecord(
+  record: DharmaFetchStructuredRecord,
+  fallbackSourceId: string = 'sc'
+): McpAdapterResult {
+  const meta = record.metadata;
+  const citation = meta?.citation;
+  const sourceId = (meta?.source || citation?.source || record.id?.split(':')[0] || fallbackSourceId).toLowerCase();
+  const sourceMeta = DHARMA_SOURCE_LICENCE_MAP[sourceId];
+  const canonicalUrl = citation?.url || record.url || sourceMeta?.homepage || 'https://dharma-sources.gyatsodawa.com';
+  const canonicalRef = citation?.reference || record.id || sourceId;
+  const rawLicence = citation?.license?.id || citation?.license?.name;
+  const resolvedLicence = rawLicence ? normalizeDharmaLicence(rawLicence, sourceId) : 'Unknown';
+  const translator = citation?.translator || sourceMeta?.name || 'Unspecified';
+  const edition = citation?.edition || sourceMeta?.name || sourceId.toUpperCase();
+
+  if (meta?.textStatus === 'withheld') {
+    return applyMcpRightsGate({
+      id: `mcp_buddhism_${sourceId}_${canonicalRef.replace(/[^a-z0-9_]/gi, '_')}`,
+      title: record.title || citation?.workTitle || canonicalRef,
+      originalText: '',
+      translationText: '',
+      provenance: {
+        tradition: 'buddhism',
+        canonicalRef,
+        originalLanguage: sourceMeta?.originalLanguage || 'Pāli',
+        translationTitle: record.title || canonicalRef,
+        translator,
+        edition,
+        licence: 'PERMISSION_REQUIRED',
+        commercialPermitted: false,
+        attributionText: `${translator} · ${edition}`,
+        canonicalUrl,
+        provenanceStatus: 'WITHHELD',
+      },
+      isWithheld: true,
+      withheldReason: meta.textStatusReason || 'Text withheld by upstream source',
+      rawSourceId: sourceId,
+    });
+  }
+
+  const segments = Array.isArray(meta?.segments) ? meta.segments : [];
+  const originalText = segments.map((s) => s.root || '').filter(Boolean).join(' ').trim();
+  const segmentText = segments.map((s) => s.text || '').filter(Boolean).join(' ').trim();
+  const fullText = (segmentText || record.text || '').trim();
+
+  // Never truncate or modify ND (No-Derivatives) content.
+  // If paged (`nextId` present) on an ND work where complete verbatim display is not in one record, link-only.
+  const isNd = /\bnd\b|no-derivatives/i.test(resolvedLicence);
+  if (isNd && meta?.nextId) {
+    return applyMcpRightsGate({
+      id: `mcp_buddhism_${sourceId}_${canonicalRef.replace(/[^a-z0-9_]/gi, '_')}`,
+      title: `${record.title || canonicalRef} (Canonical Source Link — ND Complete Work)`,
+      originalText,
+      translationText: '',
+      provenance: {
+        tradition: 'buddhism',
+        canonicalRef,
+        originalLanguage: sourceMeta?.originalLanguage || 'Tibetan / Sanskrit',
+        translationTitle: record.title || canonicalRef,
+        translator,
+        edition,
+        licence: 'PERMISSION_REQUIRED',
+        commercialPermitted: false,
+        noDerivatives: true,
+        attributionText: `${translator} · ${edition} (${resolvedLicence})`,
+        canonicalUrl,
+        provenanceStatus: 'WITHHELD',
+      },
+      isWithheld: true,
+      withheldReason: 'No-Derivatives passage is paged; read complete verbatim text at canonical source URL',
+      rawSourceId: sourceId,
+    });
+  }
+
+  return validateAndNormalizeDharmaResult({
+    sourceId,
+    canonicalRef,
+    title: record.title || citation?.workTitle || canonicalRef,
+    originalText,
+    translationText: fullText,
+    translator,
+    edition,
+    licence: resolvedLicence,
+    canonicalUrl,
+    originalLanguage: sourceMeta?.originalLanguage,
+  });
+}
+
 function extractSuttaUidFromCitation(query: string): string | null {
   const m = /^(mn|dn|sn|an|dhp|snp|ud|iti|kp|thag|thig)\s*([0-9]+(?:\.[0-9]+)?)$/i.exec(query.trim());
   if (!m) return null;
@@ -188,28 +311,15 @@ export class BuddhismDharmaSourcesAdapter implements IMcpTraditionAdapter {
     if (uid) {
       const resolved = await this.resolveWork(query.trim(), options.signal);
       if (resolved.ok && !resolved.data?.isError) {
-        const rawText = (resolved.data?.content || []).map((c) => c.text || '').join('\n').trim();
-        const scMatch = /\b(sc:[^\s")]+)/.exec(rawText);
-        if (scMatch) {
-          const fetched = await this.fetchRecord(scMatch[1], options.signal);
+        const structuredMatches = (resolved.data?.structuredContent as { matches?: DharmaFetchStructuredRecord[] } | undefined)?.matches;
+        const firstMatch = Array.isArray(structuredMatches) ? structuredMatches[0] : undefined;
+        const matchId = firstMatch?.id || /\b(sc:[^\s")]+)/.exec((resolved.data?.content || []).map((c) => c.text || '').join('\n'))?.[1];
+        if (matchId) {
+          const fetched = await this.fetchRecord(matchId, options.signal);
           if (fetched.ok && !fetched.data?.isError) {
-            const fetchedText = (fetched.data?.content || []).map((c) => c.text || '').join('\n').trim();
-            if (fetchedText) {
-              return {
-                results: [
-                  validateAndNormalizeDharmaResult({
-                    sourceId: 'sc',
-                    canonicalRef: scMatch[1],
-                    title: `${query.trim().toUpperCase()} — SuttaCentral`,
-                    translationText: fetchedText.slice(0, 1400),
-                    translator: 'SuttaCentral Bilara Translator',
-                    edition: 'SuttaCentral',
-                    licence: 'CC0 1.0',
-                    canonicalUrl: `https://suttacentral.net/${uid}`,
-                  }),
-                ],
-                status: 'ok',
-              };
+            const scRec = fetched.data?.structuredContent as DharmaFetchStructuredRecord | undefined;
+            if (scRec) {
+              return { results: [parseDharmaFetchRecord(scRec, 'sc')], status: 'ok' };
             }
           }
         }
@@ -235,38 +345,66 @@ export class BuddhismDharmaSourcesAdapter implements IMcpTraditionAdapter {
       return { results: [], status: 'empty' };
     }
 
+    const structured = rpc.data?.structuredContent as { results?: DharmaSearchStructuredItem[] } | undefined;
+    const structuredItems = Array.isArray(structured?.results) ? structured.results : [];
+
+    if (structuredItems.length > 0) {
+      const topItems = structuredItems.slice(0, Math.min(options.limit ?? 3, 3));
+      const fetchedList = await Promise.allSettled(
+        topItems.map(async (item) => {
+          const f = await this.fetchRecord(item.id, options.signal);
+          if (f.ok && !f.data?.isError && f.data?.structuredContent) {
+            return parseDharmaFetchRecord(f.data.structuredContent as DharmaFetchStructuredRecord, item.source);
+          }
+          // If fetch fails or lacks structured licence metadata, withhold rather than fabricating
+          return applyMcpRightsGate({
+            id: `mcp_buddhism_${item.source}_${item.id.replace(/[^a-z0-9_]/gi, '_')}`,
+            title: item.title,
+            originalText: '',
+            translationText: '',
+            provenance: {
+              tradition: 'buddhism',
+              canonicalRef: item.id,
+              originalLanguage: DHARMA_SOURCE_LICENCE_MAP[item.source]?.originalLanguage || 'Pāli',
+              translationTitle: item.title,
+              translator: item.translator || 'Unspecified',
+              edition: DHARMA_SOURCE_LICENCE_MAP[item.source]?.name || item.source,
+              licence: 'Unknown',
+              commercialPermitted: false,
+              attributionText: `${item.translator || item.source} (${item.url})`,
+              canonicalUrl: item.url,
+              provenanceStatus: 'WITHHELD',
+            },
+            isWithheld: true,
+            rawSourceId: item.source,
+          });
+        })
+      );
+
+      const results: McpAdapterResult[] = [];
+      for (const entry of fetchedList) {
+        if (entry.status === 'fulfilled') results.push(entry.value);
+      }
+      return results.length > 0 ? { results, status: 'ok' } : { results: [], status: 'empty' };
+    }
+
+    // Fallback if server only returned text content without structuredContent
     const rawText = (rpc.data?.content || []).map((c) => c.text || '').join('\n').trim();
     if (!rawText || /^No results\.?$/i.test(rawText)) {
       return { results: [], status: 'empty' };
     }
 
     const results: McpAdapterResult[] = [];
-    const lines = rawText.split(/\r?\n/);
-    for (const line of lines) {
+    for (const line of rawText.split(/\r?\n/)) {
       const idMatch = /\b(sc|cbeta|84000|lh|bdrc):([^\s)]+)/.exec(line);
       if (!idMatch) continue;
       const sourceId = idMatch[1];
       const fullId = `${sourceId}:${idMatch[2]}`;
-      const sourceMeta = DHARMA_SOURCE_LICENCE_MAP[sourceId];
-      const urlSlug = idMatch[2].split('/')[0].split(':')[0];
-      const canonicalUrl =
-        sourceId === 'sc'
-          ? `https://suttacentral.net/${urlSlug}`
-          : sourceMeta?.homepage || 'https://dharma-sources.gyatsodawa.com';
-
-      results.push(
-        validateAndNormalizeDharmaResult({
-          sourceId,
-          canonicalRef: fullId,
-          title: line.replace(fullId, '').replace(/[()]/g, '').trim() || fullId,
-          translationText: line,
-          translator: sourceMeta?.name || 'Buddhist Archive',
-          edition: sourceMeta?.name || sourceId.toUpperCase(),
-          licence: sourceMeta?.licence || 'Unknown',
-          canonicalUrl,
-          originalLanguage: sourceMeta?.originalLanguage,
-        })
-      );
+      const f = await this.fetchRecord(fullId, options.signal);
+      if (f.ok && !f.data?.isError && f.data?.structuredContent) {
+        results.push(parseDharmaFetchRecord(f.data.structuredContent as DharmaFetchStructuredRecord, sourceId));
+      }
+      if (results.length >= (options.limit ?? 3)) break;
     }
 
     return results.length > 0 ? { results, status: 'ok' } : { results: [], status: 'empty' };
