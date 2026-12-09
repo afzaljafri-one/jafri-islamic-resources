@@ -25,7 +25,6 @@ import {
   getRequirementsByAvailability,
   getPlayableRequirements,
   getBlockedRequirements,
-  getAwaitingIntegrationRequirements,
   getSourceAvailablePermissionRequiredRequirements,
   getPendingDiscoveryRequirements,
   getTextCardRequirements
@@ -124,21 +123,21 @@ export function runAllIntegrityTests(): { totalTests: number; passedTests: numbe
   // --------------------------------------------------------------------------
   console.log('[RUNNING] Test Group 3: Operational Cohort Partition...');
   const textCards = getTextCardRequirements();
-  const awaitingYt = getAwaitingIntegrationRequirements();
+  const acceptedYt = getRequirementsByCohort('ACCEPTED_YOUTUBE');
   const sourceAvailablePermReq = getSourceAvailablePermissionRequiredRequirements();
   const pendingDisc = getPendingDiscoveryRequirements();
   const localReqs = getRequirementsByCohort('LOCAL_PHYSICAL');
 
-  assert(getRequirementsByAvailability('AVAILABLE_VERIFIED').length === 14, `getRequirementsByAvailability('AVAILABLE_VERIFIED') must return 14`);
+  assert(getRequirementsByAvailability('AVAILABLE_VERIFIED').length === 161, `getRequirementsByAvailability('AVAILABLE_VERIFIED') must return 161`);
   assert(textCards.length === 4, `Text cards cohort must equal 4 (found: ${textCards.length})`);
   assert(localReqs.length === 16, `Local physical cohort must equal 16 (found: ${localReqs.length})`);
-  assert(awaitingYt.length === 140, `Accepted YouTube cohort must equal 140 (found: ${awaitingYt.length})`);
+  assert(acceptedYt.length === 147, `Accepted YouTube cohort must equal 147 (found: ${acceptedYt.length})`);
   assert(sourceAvailablePermReq.length === 144, `Permission required cohort must equal 144 (found: ${sourceAvailablePermReq.length})`);
-  assert(pendingDisc.length === 347, `Pending discovery cohort must equal 347 (found: ${pendingDisc.length})`);
+  assert(pendingDisc.length === 340, `Pending discovery cohort must equal 340 (found: ${pendingDisc.length})`);
 
-  const cohortSum = textCards.length + localReqs.length + awaitingYt.length + sourceAvailablePermReq.length + pendingDisc.length;
+  const cohortSum = textCards.length + localReqs.length + acceptedYt.length + sourceAvailablePermReq.length + pendingDisc.length;
   assert(cohortSum === 651, `Sum of cohorts must equal 651 (found: ${cohortSum})`);
-  console.log('  ✅ Group 3 Passed: 4 text + 16 local + 140 YouTube + 144 permission-required + 347 pending = 651 total.\n');
+  console.log('  ✅ Group 3 Passed: 4 text + 16 local + 147 YouTube + 144 permission-required + 340 pending = 651 total.\n');
 
   // --------------------------------------------------------------------------
   // TEST GROUP 4: ISO 15924 Registry & Script Assignments
@@ -207,10 +206,12 @@ export function runAllIntegrityTests(): { totalTests: number; passedTests: numbe
   // TEST GROUP 6: Local Physical Assets (9 Playable vs 2 Blocked)
   // --------------------------------------------------------------------------
   console.log('[RUNNING] Test Group 6: Local Physical Audio Assets & Servability Distinction...');
-  const playableLocal = getPlayableRequirements();
+  const playableAll = getPlayableRequirements();
+  const playableLocal = playableAll.filter((r) => r.cohort === 'LOCAL_PHYSICAL');
   const blockedLocal = getBlockedRequirements();
 
   assert(playableLocal.length === 14, `Strictly 14 local assets must be playable (found: ${playableLocal.length})`);
+  assert(playableAll.length === 161, `Total playable assets must equal 161 (14 local + 147 YouTube; found: ${playableAll.length})`);
   assert(blockedLocal.length === 2, `Strictly 2 local assets must be blocked (found: ${blockedLocal.length})`);
 
   // Verify all 11 physical files exist on disk
@@ -276,14 +277,14 @@ export function runAllIntegrityTests(): { totalTests: number; passedTests: numbe
   // --------------------------------------------------------------------------
   console.log('[RUNNING] Test Group 7: Anti-Leak / Exploit Proof Invariant Tests...');
   // 1. Neither Galatians nor Ephesians can be present in getPlayableRequirements()
-  const playableIds = new Set(playableLocal.map((r) => r.id));
+  const playableIds = new Set(playableAll.map((r) => r.id));
   assert(!playableIds.has('REQ-CHR-048'), `Galatians (REQ-CHR-048) MUST NOT be in getPlayableRequirements()`);
   assert(!playableIds.has('REQ-CHR-049'), `Ephesians (REQ-CHR-049) MUST NOT be in getPlayableRequirements()`);
 
-  // 2. No YouTube candidate can be in getPlayableRequirements()
-  for (const yt of awaitingYt) {
-    assert(!playableIds.has(yt.id), `YouTube candidate ${yt.id} MUST NOT be in getPlayableRequirements()`);
-    assert(isRecordPlayable(yt) === false, `isRecordPlayable(${yt.id}) MUST return false`);
+  // 2. All 147 verified YouTube embeds must be playable with valid videoId
+  for (const yt of acceptedYt) {
+    assert(playableIds.has(yt.id), `Verified YouTube ${yt.id} MUST be in getPlayableRequirements()`);
+    assert(isRecordPlayable(yt) === true, `isRecordPlayable(${yt.id}) MUST return true`);
   }
 
   // 3. No text card can be in getPlayableRequirements()
@@ -331,13 +332,13 @@ export function runAllIntegrityTests(): { totalTests: number; passedTests: numbe
   console.log('  ✅ Group 8 Passed: Zero fabricated recording or channel metadata in 347 pending requirements.\n');
 
   // --------------------------------------------------------------------------
-  // TEST GROUP 9: Accepted YouTube Recordings Non-Activation (83 items)...
+  // TEST GROUP 9: Accepted YouTube Recordings Verification (147 items)...
   // --------------------------------------------------------------------------
-  console.log('[RUNNING] Test Group 9: Accepted YouTube Recordings Non-Activation (140 items)...');
-  for (const yt of awaitingYt) {
-    assert(yt.availability === 'AWAITING_APP_INTEGRATION', `YouTube ${yt.id} availability must be AWAITING_APP_INTEGRATION`);
+  console.log('[RUNNING] Test Group 9: Accepted YouTube Recordings Verification (147 items)...');
+  for (const yt of acceptedYt) {
+    assert(yt.availability === 'AVAILABLE_VERIFIED', `YouTube ${yt.id} availability must be AVAILABLE_VERIFIED`);
     assert(yt.playbackProvider === 'YOUTUBE_EMBED', `YouTube ${yt.id} provider must be YOUTUBE_EMBED`);
-    assert(yt.isPlayable === false, `YouTube ${yt.id} isPlayable must be FALSE`);
+    assert(yt.isPlayable === true, `YouTube ${yt.id} isPlayable must be TRUE`);
     assert(yt.physicalAsset === null, `YouTube ${yt.id} must have null physicalAsset`);
     assert(yt.youtubeMetadata !== null, `YouTube ${yt.id} must have youtubeMetadata`);
     assert(yt.youtubeMetadata!.videoId.length > 0, `YouTube ${yt.id} videoId must be non-empty`);
@@ -345,7 +346,7 @@ export function runAllIntegrityTests(): { totalTests: number; passedTests: numbe
     assert(yt.reviewEvidence !== null && yt.reviewEvidence !== undefined && yt.reviewEvidence.decision === 'PASS', `YouTube ${yt.id} review decision must be PASS`);
     assert(yt.reviewEvidence?.coveragePercent === 100, `YouTube ${yt.id} coveragePercent must be 100%`);
   }
-  console.log('  ✅ Group 9 Passed: All 140 YouTube recordings verified awaiting Gate 5.4D integration.\n');
+  console.log('  ✅ Group 9 Passed: All 147 YouTube recordings verified playable via YOUTUBE_EMBED.\n');
 
   // --------------------------------------------------------------------------
   // TEST GROUP 10: Source Available Permission Required Verification (144 Items)

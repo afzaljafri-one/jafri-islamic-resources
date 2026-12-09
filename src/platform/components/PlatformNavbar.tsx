@@ -4,9 +4,10 @@
 // ==============================================================================
 
 import React from 'react';
-import { Home, Bookmark, Globe, ChevronDown, Headphones, BookOpen, BookMarked, Search } from 'lucide-react';
+import { Home, Bookmark, ChevronDown, Headphones, BookOpen, BookMarked, Search } from 'lucide-react';
 import { ReligionId } from '../types/religion';
 import { RELIGIONS_REGISTRY, ALL_RELIGION_IDS } from '../config/religionsRegistry';
+import { resolveAudioUrl } from '../utils/audioUrlResolver';
 
 interface PlatformNavbarProps {
   activeReligion: ReligionId | 'home' | 'sacred-audio';
@@ -31,25 +32,28 @@ export const PlatformNavbar: React.FC<PlatformNavbarProps> = ({
   return (
     <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-md border-b border-gold-500/20 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3 shadow-lg w-full max-w-full overflow-hidden">
       <div className="max-w-7xl mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4">
-        {/* Brand Logo & Title */}
+        {/* Brand Logo & Title (ZodiacBee Top-Left) */}
         <button
           onClick={() => onSelectReligion('home')}
-          className="flex items-center space-x-2.5 sm:space-x-3.5 text-left group"
+          className="flex items-center space-x-2.5 sm:space-x-3 text-left group cursor-pointer"
         >
-          <div className="relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-navy-800 border border-gold-500/40 shadow-gold-sm flex-shrink-0 group-hover:border-gold-400 transition">
-            <Globe className="w-5 h-5 sm:w-6 sm:h-6 text-gold-400" />
+          <div className="relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-navy-800 border border-gold-500/60 shadow-gold-sm flex-shrink-0 overflow-hidden group-hover:border-gold-400 transition">
+            <img
+              src={resolveAudioUrl('zodiacbee-logo.jpg')}
+              alt="ZodiacBEE"
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+            />
           </div>
           <div>
-            <div className="flex items-center space-x-1.5 sm:space-x-2">
-              <span className="font-serif text-sm sm:text-base font-bold tracking-wider text-slate-100">
-                JAFRI
-              </span>
-              <span className="font-serif text-xs sm:text-sm font-semibold tracking-widest text-gold-400">
-                SACRED LIBRARY
-              </span>
+            <div className="flex items-center font-serif text-sm sm:text-base font-bold tracking-widest">
+              <span className="text-slate-100">ZODIAC</span>
+              <span className="text-gold-400">BEE</span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-400 tracking-wide hidden md:block">
-              Seven Sacred World Traditions • Free Public Access
+              Jafri Sacred Library • Seven World Traditions
             </p>
           </div>
         </button>
