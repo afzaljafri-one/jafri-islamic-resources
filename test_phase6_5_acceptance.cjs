@@ -388,7 +388,7 @@ async function run() {
             textInfoExpanded,
             audioColPos,
             bothMoved: readTop1 !== null && audioTop1 !== null && (readTop1 - readTop2) > 100 && (audioTop1 - audioTop2) > 100,
-            hasBranding: headerText.replace(/\s+/g, '').toUpperCase().includes('ZODIACBEE') || (headerText.includes('JAFRI') && headerText.includes('SACRED LIBRARY')),
+            hasBranding: (header?.textContent || '').toUpperCase().includes('ZODIACBEE') || (headerText.includes('JAFRI') && headerText.includes('SACRED LIBRARY')),
             has30Lenguas,
             hasPilotoEspanol,
             desktopOverflow,
