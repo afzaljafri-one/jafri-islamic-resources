@@ -32,7 +32,10 @@ export const RequirementCard: React.FC<RequirementCardProps> = ({
   onViewDetails,
   isCurrentlyPlaying,
 }) => {
-  const isLocalPlayable = requirement.availability === 'AVAILABLE_VERIFIED' && requirement.isPlayable;
+  const isLocalPlayable =
+    requirement.playbackProvider === 'LOCAL_HTML5' &&
+    requirement.availability === 'AVAILABLE_VERIFIED' &&
+    requirement.isPlayable;
   const isYouTube = requirement.playbackProvider === 'YOUTUBE_EMBED';
   const isApprovedYouTube = isYouTube && isApprovedPublicYouTubeId(requirement.id);
   const isPendingAuditYouTube = isYouTube && !isApprovedYouTube;

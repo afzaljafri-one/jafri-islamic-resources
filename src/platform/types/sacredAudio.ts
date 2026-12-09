@@ -278,19 +278,11 @@ export interface SacredAudioSubCollection {
 // 6. Invariant & Servability Validators
 // ----------------------------------------------------------------------------
 export function isRecordPlayable(req: SacredAudioRequirement): boolean {
-  // Strict rule: A record is ONLY playable if it is a local physical asset that has been
-  // verified and cleared with commercialStreamingCleared = true.
-  // Blocked LibriVox assets, YouTube records awaiting integration, text cards, undiscovered
-  // items, and permission-required items MUST NEVER return true.
-  if (req.cohort !== 'LOCAL_PHYSICAL') {
-    return false;
-  }
-  if (req.availability !== 'AVAILABLE_VERIFIED') {
-    return false;
-  }
-  if (req.playbackProvider !== 'LOCAL_HTML5') {
-    return false;
-  }
+  // Strict rule: A record is ONLY playable if it is:
+  // 1) a verified LOCAL_PHYSICAL asset with commercialStreamingCleared = true, OR
+  // 2) an ACCEPTED_YOUTUBE embed with availability AVAILABLE_VERIFIED and a valid videoId.
+  // Blocked LibriVox assets, text cards, pending discovery items, and permission-required
+  // items MUST NEVER return true.
   if (
     req.rightsClassification === 'UNRESOLVED_NEIGHBORING_RIGHTS' ||
     req.rightsClassification === 'AWAITING_PERMISSION' ||
@@ -298,10 +290,19 @@ export function isRecordPlayable(req: SacredAudioRequirement): boolean {
   ) {
     return false;
   }
-  if (!req.rightsEvidence || !req.rightsEvidence.commercialStreamingCleared) {
+  if (req.availability !== 'AVAILABLE_VERIFIED') {
     return false;
   }
-  return true;
+  if (req.cohort === 'LOCAL_PHYSICAL') {
+    return req.playbackProvider === 'LOCAL_HTML5' && Boolean(req.rightsEvidence?.commercialStreamingCleared);
+  }
+  if (req.cohort === 'ACCEPTED_YOUTUBE') {
+    return (
+      req.playbackProvider === 'YOUTUBE_EMBED' &&
+      Boolean(req.youtubeMetadata?.videoId && req.youtubeMetadata.videoId.trim().length > 0)
+    );
+  }
+  return false;
 }
 
 export function validateRequirementIntegrity(req: SacredAudioRequirement): {
@@ -345,17 +346,20 @@ export function validateRequirementIntegrity(req: SacredAudioRequirement): {
       break;
 
     case 'ACCEPTED_YOUTUBE':
-      if (req.availability !== 'AWAITING_APP_INTEGRATION') {
-        errors.push(`YouTube asset ${req.id} must have availability 'AWAITING_APP_INTEGRATION'`);
+      if (req.availability !== 'AVAILABLE_VERIFIED' && req.availability !== 'AWAITING_APP_INTEGRATION') {
+        errors.push(`YouTube asset ${req.id} has invalid availability '${req.availability}'`);
       }
       if (req.playbackProvider !== 'YOUTUBE_EMBED') {
         errors.push(`YouTube asset ${req.id} must have playbackProvider 'YOUTUBE_EMBED'`);
       }
-      if (req.isPlayable !== false) {
-        errors.push(`YouTube asset ${req.id} cannot be marked playable prior to Gate 5.4D integration`);
+      if (req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable !== true) {
+        errors.push(`Verified YouTube asset ${req.id} must have isPlayable true`);
       }
-      if (!req.youtubeMetadata) {
-        errors.push(`YouTube asset ${req.id} must define youtubeMetadata`);
+      if (req.availability === 'AWAITING_APP_INTEGRATION' && req.isPlayable !== false) {
+        errors.push(`Unintegrated YouTube asset ${req.id} must have isPlayable false`);
+      }
+      if (!req.youtubeMetadata || !req.youtubeMetadata.videoId) {
+        errors.push(`YouTube asset ${req.id} must define youtubeMetadata with valid videoId`);
       }
       if (req.physicalAsset !== null && req.physicalAsset !== undefined) {
         errors.push(`YouTube asset ${req.id} cannot define physicalAsset`);

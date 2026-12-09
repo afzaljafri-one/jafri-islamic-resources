@@ -217,7 +217,7 @@ export const PlatformHomepage: React.FC<PlatformHomepageProps> = ({
           <div className="space-y-1">
             <div className="flex items-center space-x-2 flex-wrap">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                154 Works Available
+                161 Works Available
               </span>
               <span className="text-xs text-slate-400">• Seven Sacred World Traditions</span>
             </div>
@@ -225,7 +225,7 @@ export const PlatformHomepage: React.FC<PlatformHomepageProps> = ({
               Jafri Sacred Audio Library
             </h2>
             <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              Listen to authentic liturgical recitations, scriptural cantillations, and sacred choral works across all seven world traditions: 14 direct high-fidelity local audio recordings and 140 official video recitations, with an authoritative multilingual archive of 651 documented works.
+              Listen to authentic liturgical recitations, scriptural cantillations, and sacred choral works across all seven world traditions: 14 direct high-fidelity local audio recordings and 147 official video recitations, with an authoritative multilingual archive of 651 documented works.
             </p>
           </div>
         </div>

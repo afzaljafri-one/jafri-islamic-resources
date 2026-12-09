@@ -99,7 +99,7 @@ export const SacredAudioLibraryHub: React.FC<SacredAudioLibraryHubProps> = ({
   // Filter 651 Master Requirements
   const filteredRequirements = useMemo(() => {
     return SACRED_AUDIO_MASTER_CATALOGUE.filter((req) => {
-      const isLocal = req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable;
+      const isLocal = req.playbackProvider === 'LOCAL_HTML5' && req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable;
       const isApprovedYt = req.playbackProvider === 'YOUTUBE_EMBED' && isApprovedPublicYouTubeId(req.id);
       const isPlayable = isLocal || isApprovedYt;
 
@@ -225,7 +225,7 @@ export const SacredAudioLibraryHub: React.FC<SacredAudioLibraryHubProps> = ({
         counts[req.tradition] = { total: 0, playable: 0, local: 0, yt: 0 };
       }
       counts[req.tradition].total++;
-      const isLocal = req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable;
+      const isLocal = req.playbackProvider === 'LOCAL_HTML5' && req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable;
       const isApprovedYt = req.playbackProvider === 'YOUTUBE_EMBED' && isApprovedPublicYouTubeId(req.id);
       if (isLocal) {
         counts[req.tradition].local++;
@@ -245,7 +245,7 @@ export const SacredAudioLibraryHub: React.FC<SacredAudioLibraryHubProps> = ({
     let yt = 0;
     let text = 0;
     for (const req of SACRED_AUDIO_MASTER_CATALOGUE) {
-      if (req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable) local++;
+      if (req.playbackProvider === 'LOCAL_HTML5' && req.availability === 'AVAILABLE_VERIFIED' && req.isPlayable) local++;
       if (req.playbackProvider === 'YOUTUBE_EMBED' && isApprovedPublicYouTubeId(req.id)) yt++;
       if (req.availability === 'TEXT_CARD') text++;
     }
