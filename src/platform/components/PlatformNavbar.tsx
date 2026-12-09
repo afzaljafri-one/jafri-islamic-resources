@@ -7,6 +7,7 @@ import React from 'react';
 import { Home, Bookmark, ChevronDown, Headphones, BookOpen, BookMarked, Search } from 'lucide-react';
 import { ReligionId } from '../types/religion';
 import { RELIGIONS_REGISTRY, ALL_RELIGION_IDS } from '../config/religionsRegistry';
+import { resolveAudioUrl } from '../utils/audioUrlResolver';
 
 interface PlatformNavbarProps {
   activeReligion: ReligionId | 'home' | 'sacred-audio';
@@ -38,7 +39,7 @@ export const PlatformNavbar: React.FC<PlatformNavbarProps> = ({
         >
           <div className="relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-navy-800 border border-gold-500/60 shadow-gold-sm flex-shrink-0 overflow-hidden group-hover:border-gold-400 transition">
             <img
-              src="https://zodiacbee.com/media/logo-mark.jpg"
+              src={resolveAudioUrl('zodiacbee-logo.jpg')}
               alt="ZodiacBEE"
               className="w-full h-full object-cover"
               onError={(e) => {
