@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { MushafIndexEntry, MushafEditionType } from '../../types/quran';
 import { quranAudioService } from '../../services/audio';
+import { getCleanRouteParam } from '../../platform/routing/cleanRoutes';
 
 interface MushafPageViewerProps {
   currentSurahNumber: number;
@@ -37,8 +38,7 @@ export const MushafPageViewer: React.FC<MushafPageViewerProps> = ({
 
   // Current physical PDF page
   const [currentPage, setCurrentPage] = useState<number>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlPage = parseInt(params.get('page') || '', 10);
+    const urlPage = parseInt(getCleanRouteParam('page') || '', 10);
     if (!isNaN(urlPage) && urlPage > 0) return urlPage;
     return initialPage || (edition === '15-line' ? 2 : 3);
   });

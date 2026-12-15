@@ -28,6 +28,17 @@
     />
   </head>
   <body class="bg-navy-950 text-slate-100 min-h-screen font-sans selection:bg-gold-500 selection:text-navy-950">
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var route = params.get('__route');
+        if (route !== null) {
+          var base = '/jafri-islamic-resources/';
+          var clean = base + route.replace(/^\/+/, '');
+          window.history.replaceState(null, '', clean);
+        }
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

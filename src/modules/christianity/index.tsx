@@ -36,6 +36,7 @@ import { ScriptureNavigationDrawer } from '../../platform/components/ScriptureNa
 import { UniversalSearchModal } from '../../platform/components/UniversalSearchModal';
 import { UniversalBookmarksDrawer } from '../../platform/components/UniversalBookmarksDrawer';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 import { AudioNoticeModal } from '../../platform/components/AudioNoticeModal';
 import { ScriptureCoverageModal } from '../../platform/components/ScriptureCoverageModal';
 import { TwoColumnReadingLayout } from '../../platform/components/layout/TwoColumnReadingLayout';
@@ -108,21 +109,19 @@ export const ChristianityModule: React.FC<ChristianityModuleProps> = ({
   const [books, setBooks] = useState<BibleBookMeta[]>([]);
   const [selectedTranslation, setSelectedTranslation] = useState<string>('KJV');
   const [currentBookId, setCurrentBookId] = useState<number>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const b = p.get('book');
-      if (b && !isNaN(Number(b))) return Number(b);
-    }
+    const b = getCleanRouteParam('book');
+    if (b && !isNaN(Number(b))) return Number(b);
     return 1;
   }); // 1 = Genesis
   const [currentChapter, setCurrentChapter] = useState<number>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const ch = p.get('chapter');
-      if (ch && !isNaN(Number(ch))) return Number(ch);
-    }
+    const ch = getCleanRouteParam('chapter');
+    if (ch && !isNaN(Number(ch))) return Number(ch);
     return 1;
   });
+
+  useEffect(() => {
+    pushCleanRoute(`christianity/${currentBookId}/${currentChapter}`);
+  }, [currentBookId, currentChapter]);
   const [verses, setVerses] = useState<BollsVerseRaw[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [copiedVerse, setCopiedVerse] = useState<number | null>(null);

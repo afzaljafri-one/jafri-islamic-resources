@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PrayerTimesView } from './PrayerTimesView';
 import { PrayerNotificationPanel } from './PrayerNotificationPanel';
 import { QiblaCompassView } from './QiblaCompassView';
@@ -86,8 +86,25 @@ const TABS: TabDefinition[] = [
   },
 ];
 
-export const IslamicToolsContainer: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<IslamicToolTab>('prayer');
+interface IslamicToolsContainerProps {
+  initialTab?: IslamicToolTab;
+  onTabChange?: (tab: IslamicToolTab) => void;
+}
+
+export const IslamicToolsContainer: React.FC<IslamicToolsContainerProps> = ({
+  initialTab = 'prayer',
+  onTabChange,
+}) => {
+  const [activeTab, setActiveTab] = useState<IslamicToolTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const handleSelectTab = (tab: IslamicToolTab) => {
+    setActiveTab(tab);
+    onTabChange?.(tab);
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-20" data-testid="islamic-tools-container">
@@ -100,7 +117,7 @@ export const IslamicToolsContainer: React.FC = () => {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => handleSelectTab(tab.id)}
                   data-testid={`tool-tab-${tab.id}`}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
                     isActive

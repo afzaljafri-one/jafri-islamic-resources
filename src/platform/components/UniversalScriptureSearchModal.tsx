@@ -29,6 +29,7 @@ import {
 } from '../types/search';
 import { universalScriptureSearchService } from '../services/universalScriptureSearchService';
 import { personalLibraryService } from '../services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../routing/cleanRoutes';
 
 interface UniversalScriptureSearchModalProps {
   isOpen: boolean;
@@ -54,7 +55,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
   initialQuery = '',
   initialReligion = 'all',
 }) => {
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState(() => getCleanRouteParam('q') || initialQuery);
   const [selectedReligion, setSelectedReligion] = useState<ReligionId | 'zoroastrianism' | 'all'>(initialReligion);
   const [selectedMatchType, setSelectedMatchType] = useState<SearchMatchType | 'all'>('all');
   const [results, setResults] = useState<UniversalSearchResult[]>([]);
@@ -141,6 +142,7 @@ export const UniversalScriptureSearchModal: React.FC<UniversalScriptureSearchMod
       return;
     }
 
+    pushCleanRoute(`search/${encodeURIComponent(trimmed)}`);
     const searchSeq = ++latestSearchSeqRef.current;
     setIsSearching(true);
     setHasSearched(true);

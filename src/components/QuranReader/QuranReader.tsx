@@ -21,16 +21,20 @@ import { quranAudioService, AudioPlayerState } from '../../services/audio';
 import { TwoColumnReadingLayout } from '../../platform/components/layout/TwoColumnReadingLayout';
 import type { ReadingContext } from '../../platform/services/contextualAudioMatcher';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 
 export const QuranReader: React.FC = () => {
   // Directory & Selection
   const [surahList, setSurahList] = useState<SurahMeta[]>([]);
   const [currentSurahNumber, setCurrentSurahNumber] = useState<number>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const s = parseInt(params.get('surah') || '', 10);
+    const s = parseInt(getCleanRouteParam('surah') || '', 10);
     if (!isNaN(s) && s >= 1 && s <= 114) return s;
     return 1;
   });
+
+  useEffect(() => {
+    pushCleanRoute(`quran/${currentSurahNumber}`);
+  }, [currentSurahNumber]);
   const [currentSurah, setCurrentSurah] = useState<SurahMeta | null>(null);
   const [ayahs, setAyahs] = useState<UnifiedAyah[]>([]);
   const [loading, setLoading] = useState<boolean>(true);

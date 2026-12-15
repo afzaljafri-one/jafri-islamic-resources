@@ -42,6 +42,7 @@ import { SACRED_AUDIO_MASTER_CATALOGUE } from '../../platform/data/sacredAudioMa
 import { AttributionFooter } from '../../platform/components/AttributionFooter';
 import { platformStorageService } from '../../platform/services/storageService';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 import { genericAudioService } from '../../platform/services/audioService';
 import {
   multilingualAudioEngine,
@@ -97,24 +98,24 @@ export const JudaismModule: React.FC<JudaismModuleProps> = ({
 }) => {
   // Book & Chapter State
   const [currentBook, setCurrentBook] = useState<TanakhBookMeta>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const b = p.get('book');
-      if (b) {
-        const found = TANAKH_BOOKS.find((bk) => bk.id.toLowerCase() === b.toLowerCase() || bk.enTitle.toLowerCase() === b.toLowerCase());
-        if (found) return found;
-      }
+    const b = getCleanRouteParam('book');
+    if (b) {
+      const found = TANAKH_BOOKS.find(
+        (bk) => bk.id.toLowerCase() === b.toLowerCase() || bk.enTitle.toLowerCase() === b.toLowerCase()
+      );
+      if (found) return found;
     }
     return TANAKH_BOOKS[0];
   }); // Genesis
   const [currentChapter, setCurrentChapter] = useState<number>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const ch = p.get('chapter');
-      if (ch && !isNaN(Number(ch))) return Number(ch);
-    }
+    const ch = getCleanRouteParam('chapter');
+    if (ch && !isNaN(Number(ch))) return Number(ch);
     return 1;
   });
+
+  useEffect(() => {
+    pushCleanRoute(`judaism/${currentBook.id}/${currentChapter}`);
+  }, [currentBook.id, currentChapter]);
   const [verses, setVerses] = useState<TanakhVerseData[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [copiedVerse, setCopiedVerse] = useState<number | null>(null);

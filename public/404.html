@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Jafri Sacred Library — Redirecting…</title>
+    <script>
+      (function () {
+        var base = '/jafri-islamic-resources/';
+        var loc = window.location;
+        var path = loc.pathname;
+        var slug = path.indexOf(base) === 0 ? path.slice(base.length) : path.replace(/^\/+/, '');
+        var target =
+          base +
+          '?__route=' +
+          encodeURIComponent(slug + loc.search + loc.hash);
+        loc.replace(target);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

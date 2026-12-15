@@ -45,6 +45,7 @@ import { ScriptureNavigationDrawer } from '../../platform/components/ScriptureNa
 import { UniversalSearchModal } from '../../platform/components/UniversalSearchModal';
 import { UniversalBookmarksDrawer } from '../../platform/components/UniversalBookmarksDrawer';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 import { AudioNoticeModal } from '../../platform/components/AudioNoticeModal';
 import { ScriptureCoverageModal } from '../../platform/components/ScriptureCoverageModal';
 import { YouTubeEmbedModal } from '../../platform/components/audio/YouTubeEmbedModal';
@@ -221,25 +222,36 @@ export const HinduismModule: React.FC<HinduismModuleProps> = ({
 }) => {
   // Collection Selection State
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const c = p.get('collection');
-      if (c && HINDUISM_COLLECTIONS.some((col) => col.id === c)) return c;
-    }
+    const c = getCleanRouteParam('collection');
+    if (c && HINDUISM_COLLECTIONS.some((col) => col.id === c)) return c;
     return 'gita';
   });
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('All');
-  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(() =>
+    getCleanRouteParam('unit')
+  );
 
   // Chapter & Verses State (Gita)
   const [currentChapterNum, setCurrentChapterNum] = useState<number>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const ch = p.get('chapter');
-      if (ch && !isNaN(Number(ch))) return Number(ch);
-    }
+    const ch = getCleanRouteParam('chapter');
+    if (ch && !isNaN(Number(ch))) return Number(ch);
     return 1;
   });
+
+  useEffect(() => {
+    if (selectedCollectionId === 'gita') {
+      const shloka = getCleanRouteParam('shloka');
+      pushCleanRoute(
+        shloka
+          ? `hinduism/gita/${currentChapterNum}/${shloka}`
+          : `hinduism/gita/${currentChapterNum}`
+      );
+    } else if (selectedUnitId) {
+      pushCleanRoute(`hinduism/${selectedCollectionId}/${selectedUnitId}`);
+    } else {
+      pushCleanRoute(`hinduism/${selectedCollectionId}`);
+    }
+  }, [selectedCollectionId, currentChapterNum, selectedUnitId]);
   const [verses, setVerses] = useState<GitaVerseData[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedCommentary, setSelectedCommentary] = useState<

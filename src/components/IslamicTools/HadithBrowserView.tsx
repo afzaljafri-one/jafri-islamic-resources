@@ -12,9 +12,16 @@ import {
   CURATED_HADITHS,
 } from '../../services/islamic/hadithData';
 import { HadithItemModel } from '../../services/islamic/types';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 
 export const HadithBrowserView: React.FC = () => {
-  const [selectedCollectionId, setSelectedCollectionId] = useState<string>('bukhari');
+  const [selectedCollectionId, setSelectedCollectionId] = useState<string>(() => {
+    const c = getCleanRouteParam('hadithCollection');
+    if (c && (c === 'all' || HADITH_COLLECTIONS.some((col) => col.id === c))) {
+      return c;
+    }
+    return 'bukhari';
+  });
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -23,6 +30,11 @@ export const HadithBrowserView: React.FC = () => {
       HADITH_COLLECTIONS.find((c) => c.id === selectedCollectionId) ||
       HADITH_COLLECTIONS[0]
     );
+  }, [selectedCollectionId]);
+
+  // Sync Hadith collection to clean route
+  React.useEffect(() => {
+    pushCleanRoute(`hadith/${selectedCollectionId}`);
   }, [selectedCollectionId]);
 
   // Filter hadiths by selected collection and search query

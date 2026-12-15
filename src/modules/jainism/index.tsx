@@ -38,6 +38,7 @@ import { TypographyControls } from '../../platform/components/TypographyControls
 import { AttributionFooter } from '../../platform/components/AttributionFooter';
 import { platformStorageService } from '../../platform/services/storageService';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 import { BookmarkRecord } from '../../platform/types/personalLibrary';
 import {
   multilingualAudioEngine,
@@ -82,16 +83,17 @@ export const JainismModule: React.FC<JainismModuleProps> = ({
 }) => {
   // Selected Text State
   const [selectedText, setSelectedText] = useState<JainTextMeta>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const t = p.get('text') || p.get('collection');
-      if (t) {
-        const found = JAIN_CANONICAL_TEXTS.find((tx) => tx.id === t);
-        if (found) return found;
-      }
+    const t = getCleanRouteParam('text') || getCleanRouteParam('collection');
+    if (t) {
+      const found = JAIN_CANONICAL_TEXTS.find((tx) => tx.id === t);
+      if (found) return found;
     }
     return JAIN_CANONICAL_TEXTS[0]; // Navkar Mantra
   });
+
+  useEffect(() => {
+    pushCleanRoute(`jainism/${selectedText.id}`);
+  }, [selectedText.id]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

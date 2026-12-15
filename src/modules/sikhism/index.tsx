@@ -38,6 +38,7 @@ import { TypographyControls } from '../../platform/components/TypographyControls
 import { AttributionFooter } from '../../platform/components/AttributionFooter';
 import { platformStorageService } from '../../platform/services/storageService';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 import {
   multilingualAudioEngine,
   ScriptureAudioEditionOption,
@@ -92,13 +93,14 @@ export const SikhismModule: React.FC<SikhismModuleProps> = ({
 }) => {
   // Ang Pagination State (1 to 1430)
   const [currentAng, setCurrentAng] = useState<number>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const a = p.get('ang');
-      if (a && !isNaN(Number(a))) return Number(a);
-    }
+    const a = getCleanRouteParam('ang');
+    if (a && !isNaN(Number(a))) return Number(a);
     return 1;
   });
+
+  useEffect(() => {
+    pushCleanRoute(`sikhism/ang/${currentAng}`);
+  }, [currentAng]);
   const [angData, setAngData] = useState<AngData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [copiedLine, setCopiedLine] = useState<number | null>(null);
