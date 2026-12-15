@@ -36,6 +36,7 @@ import {
   unifiedSacredAudioService,
   SacredAudioPlaybackState
 } from '../../services/unifiedSacredAudioService';
+import { getCleanRouteParam, pushCleanRoute } from '../../routing/cleanRoutes';
 import { RequirementCard } from './RequirementCard';
 import { RequirementDetailModal } from './RequirementDetailModal';
 import { YouTubeEmbedModal } from './YouTubeEmbedModal';
@@ -54,7 +55,13 @@ export const SacredAudioLibraryHub: React.FC<SacredAudioLibraryHubProps> = ({
   initialTradition = 'all',
 }) => {
   // Navigation & Filtering States
-  const [selectedTradition, setSelectedTradition] = useState<TraditionId | 'all'>(initialTradition);
+  const [selectedTradition, setSelectedTradition] = useState<TraditionId | 'all'>(() => {
+    const t = getCleanRouteParam('audioTradition');
+    if (t && ['islam', 'hinduism', 'buddhism', 'jainism', 'sikhism', 'christianity', 'judaism', 'all'].includes(t)) {
+      return t as TraditionId | 'all';
+    }
+    return initialTradition;
+  });
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>('all');
   const [mediaSourceFilter, setMediaSourceFilter] = useState<MediaSourceFilter>('playable');
   const [recitationTypeFilter, setRecitationTypeFilter] = useState<RecitationTypeFilter>('all');
@@ -63,7 +70,13 @@ export const SacredAudioLibraryHub: React.FC<SacredAudioLibraryHubProps> = ({
   const itemsPerPage = 24;
 
   // Modal States
-  const [activeDetailReq, setActiveDetailReq] = useState<SacredAudioRequirement | null>(null);
+  const [activeDetailReq, setActiveDetailReq] = useState<SacredAudioRequirement | null>(() => {
+    const recId = getCleanRouteParam('recordingId');
+    if (recId) {
+      return SACRED_AUDIO_MASTER_CATALOGUE.find((r) => r.id.toLowerCase() === recId.toLowerCase()) || null;
+    }
+    return null;
+  });
   const [activeYouTubeReq, setActiveYouTubeReq] = useState<SacredAudioRequirement | null>(null);
 
   // Playback Service State
@@ -93,6 +106,7 @@ export const SacredAudioLibraryHub: React.FC<SacredAudioLibraryHubProps> = ({
   const handleTraditionChange = (trad: TraditionId | 'all') => {
     setSelectedTradition(trad);
     setSelectedCollectionId('all');
+    pushCleanRoute(trad === 'all' ? 'sacred-audio' : `sacred-audio/${trad}`);
     setCurrentPage(1);
   };
 

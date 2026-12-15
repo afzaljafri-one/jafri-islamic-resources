@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { QuranReader } from './components/QuranReader/QuranReader';
-import { IslamicToolsContainer } from './components/IslamicTools/IslamicToolsContainer';
+import { IslamicToolsContainer, IslamicToolTab } from './components/IslamicTools/IslamicToolsContainer';
 import { QuranLiveTestCard } from './components/QuranLiveTestCard';
 import { PrayerQiblaEngineCard } from './components/PrayerQiblaEngineCard';
 import { ZakatCalculatorPreview } from './components/ZakatCalculatorPreview';
@@ -34,6 +34,12 @@ import { ScriptureCoverageModal } from './platform/components/ScriptureCoverageM
 import { platformStorageService } from './platform/services/storageService';
 import { personalLibraryService } from './platform/services/personalLibraryService';
 import { ALL_RELIGION_IDS } from './platform/config/religionsRegistry';
+import {
+  parseAppRoute,
+  pushCleanRoute,
+  TOOL_TAB_TO_SLUG,
+  type AppReligionView,
+} from './platform/routing/cleanRoutes';
 
 // Independent Religion Modules (Phase 0 Foundation)
 import { HinduismModule } from './modules/hinduism';
@@ -46,31 +52,16 @@ import { JainismModule } from './modules/jainism';
 // Jafri Sacred Audio Library (Gates 5.4B-D)
 import { SacredAudioLibraryHub } from './platform/components/audio/SacredAudioLibraryHub';
 
-export type AppReligionView = ReligionId | 'home' | 'sacred-audio';
+export type { AppReligionView };
 
 export const App: React.FC = () => {
+  const initialRoute = React.useMemo(() => parseAppRoute(), []);
+  const [isEmbedMode] = useState<boolean>(initialRoute.embed);
+
   // Top-Level Multi-Religion Navigation State
-  const [currentReligion, setCurrentReligion] = useState<AppReligionView>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const params = new URLSearchParams(window.location.search);
-      const relParam = params.get('religion');
-      const viewParam = params.get('view');
-      if (relParam === 'sacred-audio' || viewParam === 'sacred-audio') {
-        return 'sacred-audio';
-      }
-      if (relParam === 'home') {
-        return 'home';
-      }
-      if (relParam && ALL_RELIGION_IDS.includes(relParam as ReligionId)) {
-        return relParam as ReligionId;
-      }
-      // If legacy Quran URL parameters are present, open Islam directly
-      if (params.get('surah') || params.get('page') || params.get('view')) {
-        return 'islam';
-      }
-    }
-    return 'home';
-  });
+  const [currentReligion, setCurrentReligion] = useState<AppReligionView>(
+    initialRoute.religionView
+  );
 
   // PWA Offline Connectivity State (Phase 6.4)
   const [isOnline, setIsOnline] = useState<boolean>(() => {
@@ -96,42 +87,28 @@ export const App: React.FC = () => {
   }, []);
 
   // Islamic Module View State (100% Preserved)
-  const [mainView, setMainView] = useState<'reader' | 'tools' | 'lab'>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const params = new URLSearchParams(window.location.search);
-      const v = params.get('view');
-      if (v === 'tools' || v === 'lab') {
-        return v;
-      }
-    }
-    return 'reader';
-  });
+  const [mainView, setMainView] = useState<'reader' | 'tools' | 'lab'>(
+    initialRoute.islamMainView
+  );
+  const [islamToolTab, setIslamToolTab] = useState<IslamicToolTab>(
+    initialRoute.islamToolTab
+  );
   const [activeTab, setActiveTab] = useState<'all' | 'quran' | 'prayer' | 'zakat' | 'cache' | 'licensing'>('all');
 
   // Platform Universal Bookmarks Drawer State
   const [isPlatformBookmarksOpen, setIsPlatformBookmarksOpen] = useState(false);
   const [isQuranMultilingualAudioOpen, setIsQuranMultilingualAudioOpen] = useState(false);
-  const [isSpanishPilotOpen, setIsSpanishPilotOpen] = useState(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      return Boolean(new URLSearchParams(window.location.search).get('pilot'));
-    }
-    return false;
-  });
-  const [isMultilingualStudioOpen, setIsMultilingualStudioOpen] = useState(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      return Boolean(new URLSearchParams(window.location.search).get('studio'));
-    }
-    return false;
-  });
+  const [isSpanishPilotOpen, setIsSpanishPilotOpen] = useState(initialRoute.openSpanishPilot);
+  const [isMultilingualStudioOpen, setIsMultilingualStudioOpen] = useState(initialRoute.openStudio);
   const [bookmarks, setBookmarks] = useState(() => platformStorageService.getBookmarks());
-  const [isCoverageModalOpen, setIsCoverageModalOpen] = useState(false);
+  const [isCoverageModalOpen, setIsCoverageModalOpen] = useState(initialRoute.openCoverage);
   const [coverageModalReligion, setCoverageModalReligion] = useState<ReligionId>('islam');
 
   // Universal Scripture Search State (Phase 6.3)
-  const [isUniversalSearchOpen, setIsUniversalSearchOpen] = useState(false);
+  const [isUniversalSearchOpen, setIsUniversalSearchOpen] = useState(initialRoute.openSearch);
 
   // My Sacred Library State (Phase 6.1)
-  const [isMyLibraryOpen, setIsMyLibraryOpen] = useState(false);
+  const [isMyLibraryOpen, setIsMyLibraryOpen] = useState(initialRoute.openLibrary);
   const [myLibraryInitialTab, setMyLibraryInitialTab] = useState<LibraryTab>('continue');
   const [myLibraryInitialReligion, setMyLibraryInitialReligion] = useState<ReligionId | 'all'>('all');
 
@@ -166,10 +143,26 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const currentViewSlug = (): string => {
+    if (currentReligion === 'home') return '';
+    if (currentReligion === 'islam') {
+      if (mainView === 'tools') return TOOL_TAB_TO_SLUG[islamToolTab];
+      if (mainView === 'lab') return 'lab';
+      return 'quran';
+    }
+    return currentReligion;
+  };
+
+  const handleOpenSearch = () => {
+    setIsUniversalSearchOpen(true);
+    pushCleanRoute('search');
+  };
+
   const handleOpenMyLibrary = (tab: LibraryTab = 'continue', religion: ReligionId | 'all' = 'all') => {
     setMyLibraryInitialTab(tab);
     setMyLibraryInitialReligion(religion);
     setIsMyLibraryOpen(true);
+    pushCleanRoute('library');
   };
 
   const handleNavigateToReading = (
@@ -251,29 +244,38 @@ export const App: React.FC = () => {
       setCoverageModalReligion('islam');
     }
     setIsCoverageModalOpen(true);
+    pushCleanRoute('coverage');
   };
 
-  // Sync religion in URL without reloading
+  // Listen to browser Back/Forward navigation for clean path routes
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.history) {
-      const url = new URL(window.location.href);
-      if (currentReligion === 'home') {
-        url.searchParams.delete('religion');
-        if (url.searchParams.get('view') === 'sacred-audio') {
-          url.searchParams.delete('view');
-        }
-      } else if (currentReligion === 'sacred-audio') {
-        url.searchParams.set('religion', 'sacred-audio');
-      } else {
-        url.searchParams.set('religion', currentReligion);
-      }
-      window.history.replaceState({}, '', url.toString());
-    }
-  }, [currentReligion]);
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const next = parseAppRoute();
+      setCurrentReligion(next.religionView);
+      setMainView(next.islamMainView);
+      setIslamToolTab(next.islamToolTab);
+      setIsUniversalSearchOpen(next.openSearch);
+      setIsMyLibraryOpen(next.openLibrary);
+      setIsCoverageModalOpen(next.openCoverage);
+      setIsMultilingualStudioOpen(next.openStudio);
+      setIsSpanishPilotOpen(next.openSpanishPilot);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
-  // Handle Religion Change
+  // Handle Religion / Route Change
   const handleSelectReligion = (rel: AppReligionView) => {
     setCurrentReligion(rel);
+    if (rel === 'home') {
+      pushCleanRoute('');
+    } else if (rel === 'islam') {
+      setMainView('reader');
+      pushCleanRoute('quran');
+    } else {
+      pushCleanRoute(rel);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -282,7 +284,11 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-navy-950 text-slate-100 islamic-pattern-bg selection:bg-gold-500 selection:text-navy-950 flex flex-col">
+    <div
+      className={`min-h-screen bg-navy-950 text-slate-100 islamic-pattern-bg selection:bg-gold-500 selection:text-navy-950 flex flex-col ${
+        isEmbedMode ? '[&>header]:hidden' : ''
+      }`}
+    >
       {/* PWA Offline Status Indicator (Phase 6.4) */}
       {!isOnline && (
         <aside
@@ -304,7 +310,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="home"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -312,7 +318,7 @@ export const App: React.FC = () => {
           />
           <PlatformHomepage
             onSelectReligion={(rel) => handleSelectReligion(rel)}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenSpanishPilot={() => setIsSpanishPilotOpen(true)}
             onOpenStudio={() => setIsMultilingualStudioOpen(true)}
             onOpenMyLibrary={() => handleOpenMyLibrary('continue')}
@@ -330,7 +336,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="islam"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -390,14 +396,20 @@ export const App: React.FC = () => {
 
                 <div className="flex items-center space-x-4 self-start sm:self-auto">
                   <button
-                    onClick={() => setMainView('tools')}
+                    onClick={() => {
+                      setMainView('tools');
+                      pushCleanRoute(TOOL_TAB_TO_SLUG[islamToolTab]);
+                    }}
                     className="inline-flex items-center space-x-1.5 text-amber-400 hover:text-amber-300 font-medium hover:underline"
                   >
                     <Compass className="w-3.5 h-3.5" />
                     <span>Islamic Tools &rarr;</span>
                   </button>
                   <button
-                    onClick={() => setMainView('lab')}
+                    onClick={() => {
+                      setMainView('lab');
+                      pushCleanRoute('lab');
+                    }}
                     className="inline-flex items-center space-x-1.5 text-gold-400 hover:text-gold-300 font-medium hover:underline"
                   >
                     <FlaskConical className="w-3.5 h-3.5" />
@@ -414,7 +426,13 @@ export const App: React.FC = () => {
           {/* Islamic Tools & Services View */}
           {mainView === 'tools' && (
             <div className="flex-1 w-full">
-              <IslamicToolsContainer />
+              <IslamicToolsContainer
+                initialTab={islamToolTab}
+                onTabChange={(tab) => {
+                  setIslamToolTab(tab);
+                  pushCleanRoute(TOOL_TAB_TO_SLUG[tab]);
+                }}
+              />
             </div>
           )}
 
@@ -592,7 +610,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="hinduism"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -610,7 +628,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="christianity"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -628,7 +646,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="judaism"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -646,7 +664,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="sikhism"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -664,7 +682,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="buddhism"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -682,7 +700,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="jainism"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -700,7 +718,7 @@ export const App: React.FC = () => {
           <PlatformNavbar
             activeReligion="sacred-audio"
             onSelectReligion={handleSelectReligion}
-            onOpenSearch={() => setIsUniversalSearchOpen(true)}
+            onOpenSearch={handleOpenSearch}
             onOpenBookmarks={handleOpenPlatformBookmarks}
             onOpenMyLibrary={handleOpenMyLibrary}
             onOpenCoverage={handleOpenCoverage}
@@ -715,7 +733,10 @@ export const App: React.FC = () => {
           ========================================================================= */}
       <UniversalScriptureSearchModal
         isOpen={isUniversalSearchOpen}
-        onClose={() => setIsUniversalSearchOpen(false)}
+        onClose={() => {
+          setIsUniversalSearchOpen(false);
+          pushCleanRoute(currentViewSlug());
+        }}
         onNavigateToReading={handleNavigateToReading}
       />
 
@@ -724,7 +745,10 @@ export const App: React.FC = () => {
           ========================================================================= */}
       <MyLibraryModal
         isOpen={isMyLibraryOpen}
-        onClose={() => setIsMyLibraryOpen(false)}
+        onClose={() => {
+          setIsMyLibraryOpen(false);
+          pushCleanRoute(currentViewSlug());
+        }}
         initialTab={myLibraryInitialTab}
         initialReligion={myLibraryInitialReligion}
         onNavigateToReading={handleNavigateToReading}

@@ -36,6 +36,7 @@ import { TypographyControls } from '../../platform/components/TypographyControls
 import { AttributionFooter } from '../../platform/components/AttributionFooter';
 import { platformStorageService } from '../../platform/services/storageService';
 import { personalLibraryService } from '../../platform/services/personalLibraryService';
+import { getCleanRouteParam, pushCleanRoute } from '../../platform/routing/cleanRoutes';
 import {
   multilingualAudioEngine,
   ScriptureAudioEditionOption,
@@ -101,16 +102,17 @@ export const BuddhismModule: React.FC<BuddhismModuleProps> = ({
 }) => {
   // Selected Sutta & Segments State
   const [selectedSutta, setSelectedSutta] = useState<SuttaMeta>(() => {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const p = new URLSearchParams(window.location.search);
-      const s = p.get('sutta') || p.get('collection');
-      if (s) {
-        const found = CANONICAL_SUTTAS.find((st) => st.id === s || st.uid === s);
-        if (found) return found;
-      }
+    const s = getCleanRouteParam('sutta') || getCleanRouteParam('collection');
+    if (s) {
+      const found = CANONICAL_SUTTAS.find((st) => st.id === s || st.uid === s);
+      if (found) return found;
     }
     return CANONICAL_SUTTAS[0];
   });
+
+  useEffect(() => {
+    pushCleanRoute(`buddhism/${selectedSutta.id}`);
+  }, [selectedSutta.id]);
   const [segments, setSegments] = useState<SuttaSegment[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [copiedSegment, setCopiedSegment] = useState<string | null>(null);
