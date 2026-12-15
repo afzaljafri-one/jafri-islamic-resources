@@ -1,9 +1,12 @@
 // ==============================================================================
 // Isolated Cloudflare Worker Gateway for Dharma Sources & Tafsir Center MCP
-// Hardened: strict Origin allowlist (HTTP 403), per-IP rate limiting (HTTP 429),
+// + Shareable Read-Only /api/v1/* REST Endpoints
+// Hardened: strict Origin allowlist on MCP (HTTP 403), per-IP rate limiting (HTTP 429),
 // 64 KB max body (HTTP 413), 12s upstream timeout, safe error responses.
 // Deploy independently (`wrangler deploy`) without modifying app backend.
 // ==============================================================================
+
+import { handleRestApi } from './restApi.js';
 
 const UPSTREAMS = {
   '/dharma/mcp': 'https://dharma-sources.gyatsodawa.com/mcp',
@@ -17,6 +20,8 @@ const RATE_MAX_REQUESTS = 60;
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://afzaljafri-one.github.io',
+  'https://zodiacbee.com',
+  'https://www.zodiacbee.com',
   'http://localhost:5173',
   'http://localhost:4173',
   'http://127.0.0.1:4173',
@@ -66,10 +71,11 @@ function buildCorsHeaders(origin, allowedSet) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const isPublicRestApi = url.pathname.startsWith('/api/v1');
     const allowedSet = getAllowedOrigins(env);
     const origin = request.headers.get('Origin')?.trim();
 
-    if (origin && !allowedSet.has(origin)) {
+    if (!isPublicRestApi && origin && !allowedSet.has(origin)) {
       return new Response(JSON.stringify({ error: 'Origin not allowed' }), {
         status: 403,
         headers: { 'Content-Type': 'application/json', Vary: 'Origin' },
@@ -99,10 +105,21 @@ export default {
     }
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      return new Response(JSON.stringify({ ok: true, routes: Object.keys(UPSTREAMS) }), {
-        status: 200,
-        headers: { ...headers, 'Content-Type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          routes: Object.keys(UPSTREAMS),
+          restApi: '/api/v1/openapi.json',
+        }),
+        {
+          status: 200,
+          headers: { ...headers, 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
+    if (isPublicRestApi) {
+      return handleRestApi(request, url);
     }
 
     const upstream = UPSTREAMS[url.pathname];
