@@ -14,17 +14,18 @@ const TRADITIONS = [
   { id: 'judaism', name: 'Judaism', language: 'Hebrew / Aramaic', webPath: '/judaism/Genesis/1', audioPath: '/api/v1/audio/judaism' },
 ];
 
-function jsonResponse(payload, status = 200, cacheSeconds = 3600) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-API-Key',
-      'Cache-Control': status === 200 ? `public, max-age=${cacheSeconds}, s-maxage=86400` : 'no-store',
-    },
-  });
+function jsonResponse(payload, status = 200, cacheSeconds = 3600, allowedOrigin = null) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': status === 200 ? `public, max-age=${cacheSeconds}, s-maxage=86400` : 'no-store',
+    Vary: 'Origin',
+  };
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, X-API-Key';
+  }
+  return new Response(JSON.stringify(payload), { status, headers });
 }
 
 async function fetchJsonWithTimeout(targetUrl) {
@@ -63,47 +64,89 @@ function buildOpenApiSpec(origin) {
   };
 }
 
-export async function handleRestApi(request, url) {
+export async function handleRestApi(request, url, env = {}, allowedOrigin = null) {
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, X-API-Key',
-      },
-    });
+    const optHeaders = {
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, X-API-Key',
+      Vary: 'Origin',
+    };
+    if (allowedOrigin) optHeaders['Access-Control-Allow-Origin'] = allowedOrigin;
+    return new Response(null, { status: 204, headers: optHeaders });
   }
 
   if (request.method !== 'GET') {
-    return jsonResponse({ error: 'Method not allowed; /api/v1 is read-only GET' }, 405, 0);
+    return jsonResponse({ error: 'Method not allowed; /api/v1 is read-only GET' }, 405, 0, allowedOrigin);
   }
 
   const parts = url.pathname.replace(/^\/api\/v1\/?/, '').split('/').filter(Boolean);
   const resource = (parts[0] || '').toLowerCase();
 
+  // Enforce single-platform API key if configured (openapi.json stays readable for /docs)
+  if (env?.PLATFORM_API_KEY && resource !== 'openapi.json' && resource !== '') {
+    const providedKey =
+      request.headers.get('X-API-Key')?.trim() ||
+      url.searchParams.get('api_key')?.trim() ||
+      '';
+    if (providedKey !== env.PLATFORM_API_KEY) {
+      return jsonResponse(
+        { error: 'Unauthorized: valid X-API-Key or ?api_key= required for this single-platform API' },
+        401,
+        0,
+        allowedOrigin
+      );
+    }
+  }
+
   // 1. OpenAPI Specification
   if (resource === 'openapi.json' || resource === '') {
-    return jsonResponse(buildOpenApiSpec(url.origin));
+    return jsonResponse(buildOpenApiSpec(url.origin), 200, 3600, allowedOrigin);
   }
 
   // 2. Traditions
   if (resource === 'traditions') {
-    return jsonResponse({
-      data: TRADITIONS,
-      meta: { total: TRADITIONS.length, license: 'Open Metadata', commercialAllowed: true },
-    });
+    return jsonResponse(
+      {
+        data: TRADITIONS,
+        meta: { total: TRADITIONS.length, license: 'Open Metadata', commercialAllowed: true },
+      },
+      200,
+      3600,
+      allowedOrigin
+    );
   }
 
-  // 3. Sacred Audio Catalogue
+  // 3. Sacred Audio Catalogue (supports /api/v1/audio/:religion and /api/v1/audio/:religion/:recordingId)
   if (resource === 'audio') {
     const religion = parts[1]?.toLowerCase();
+    const recordingId = parts[2];
     const providerFilter = url.searchParams.get('provider')?.toUpperCase();
     const commercialOnly = url.searchParams.get('commercial') === 'true';
 
     let items = audioCatalogue;
     if (religion && religion !== 'all') {
       items = items.filter((i) => i.tradition === religion);
+    }
+    if (recordingId) {
+      const found = items.find((i) => i.id.toLowerCase() === recordingId.toLowerCase());
+      if (!found) {
+        return jsonResponse({ error: `Recording not found: ${recordingId}` }, 404, 0, allowedOrigin);
+      }
+      return jsonResponse(
+        {
+          data: found,
+          meta: {
+            religion: found.tradition,
+            recordingId: found.id,
+            license: found.license,
+            commercialAllowed: found.commercialAllowed,
+            attributionRequired: true,
+          },
+        },
+        200,
+        3600,
+        allowedOrigin
+      );
     }
     if (providerFilter) {
       items = items.filter((i) => i.provider === providerFilter);
@@ -112,35 +155,68 @@ export async function handleRestApi(request, url) {
       items = items.filter((i) => i.commercialAllowed);
     }
 
-    return jsonResponse({
-      data: items,
-      meta: {
-        total: items.length,
-        filterReligion: religion || 'all',
-        attributionRequired: true,
+    return jsonResponse(
+      {
+        data: items,
+        meta: {
+          total: items.length,
+          filterReligion: religion || 'all',
+          attributionRequired: true,
+        },
       },
-    });
+      200,
+      3600,
+      allowedOrigin
+    );
   }
 
-  // 4. Hadith Library
+  // 4. Hadith Library (supports /api/v1/hadith/:collection and /api/v1/hadith/:collection/:index)
   if (resource === 'hadith') {
     const collection = parts[1]?.toLowerCase();
+    const itemIndex = parts[2];
     const items =
       collection && collection !== 'all'
         ? hadithData.hadiths.filter((h) => h.collectionId.toLowerCase() === collection)
         : hadithData.hadiths;
 
-    return jsonResponse({
-      data: {
-        collections: hadithData.collections,
-        hadiths: items,
+    if (itemIndex) {
+      const found =
+        items.find((h) => String(h.id).toLowerCase() === itemIndex.toLowerCase()) ||
+        items[Number(itemIndex) - 1];
+      if (!found) {
+        return jsonResponse({ error: `Hadith not found: ${itemIndex}` }, 404, 0, allowedOrigin);
+      }
+      return jsonResponse(
+        {
+          data: found,
+          meta: {
+            collection: found.collectionId,
+            license: 'Public Classical Scholarship',
+            commercialAllowed: true,
+          },
+        },
+        200,
+        3600,
+        allowedOrigin
+      );
+    }
+
+    return jsonResponse(
+      {
+        data: {
+          collections: hadithData.collections,
+          hadiths: items,
+        },
+        meta: {
+          total: items.length,
+          license: 'Public Classical Scholarship',
+          commercialAllowed: true,
+        },
       },
-      meta: {
-        total: items.length,
-        license: 'Public Classical Scholarship',
-        commercialAllowed: true,
-      },
-    });
+      200,
+      3600,
+      allowedOrigin
+    );
   }
 
   // 5. Universal Search (?q=...)
