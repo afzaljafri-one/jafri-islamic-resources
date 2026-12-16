@@ -59,6 +59,20 @@ fs.writeFileSync(
   )
 );
 
+const hinColMod = loadTsExports('src/services/providers/hinduism/hinduismCollections.ts');
+const hinTextMod = loadTsExports('src/services/providers/hinduism/hinduismTextData.ts');
+fs.writeFileSync(
+  path.join(OUT_DIR, 'hinduismData.json'),
+  JSON.stringify(
+    {
+      collections: hinColMod.HINDUISM_COLLECTIONS || [],
+      units: hinTextMod.HINDUISM_TEXT_DATA || {},
+    },
+    null,
+    2
+  )
+);
+
 console.log(
-  `Generated audioCatalogue.json (${playableAudio.length} playable) and hadithData.json (${(hadithMod.CURATED_HADITHS || []).length} hadiths)`
+  `Generated audioCatalogue.json (${playableAudio.length} playable), hadithData.json (${(hadithMod.CURATED_HADITHS || []).length} hadiths), hinduismData.json (${(hinColMod.HINDUISM_COLLECTIONS || []).length} collections)`
 );

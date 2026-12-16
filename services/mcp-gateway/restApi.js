@@ -1,5 +1,6 @@
 import audioCatalogue from './audioCatalogue.json' with { type: 'json' };
 import hadithData from './hadithData.json' with { type: 'json' };
+import hinduismData from './hinduismData.json' with { type: 'json' };
 
 const UPSTREAM_TIMEOUT_MS = 10_000;
 
@@ -204,8 +205,55 @@ export async function handleRestApi(request, url) {
       }
 
       if (religion === 'hinduism') {
-        const ch = p2 === 'gita' ? (p3 || '2') : (p2 || '2');
-        const slok = p2 === 'gita' ? (p4 || '47') : (p3 || '47');
+        if (!p2) {
+          return jsonResponse({
+            data: hinduismData.collections,
+            meta: {
+              religion: 'hinduism',
+              totalCollections: hinduismData.collections.length,
+              source: 'Jafri Sacred Library Curated Corpus',
+              license: 'Public Domain',
+              commercialAllowed: true,
+            },
+          });
+        }
+        if (p2 !== 'gita') {
+          const colMeta = hinduismData.collections.find((c) => c.id === p2);
+          const colUnits = hinduismData.units[p2] || [];
+          if (!colMeta) {
+            return jsonResponse({ error: `Unknown Hinduism collection: ${p2}` }, 404, 0);
+          }
+          if (p3) {
+            const unit = colUnits.find((u) => u.id === p3);
+            if (!unit) return jsonResponse({ error: `Unit not found: ${p3}` }, 404, 0);
+            return jsonResponse({
+              data: { collection: colMeta, unit },
+              meta: {
+                religion: 'hinduism',
+                collection: p2,
+                unitId: p3,
+                source: colMeta.sourceEdition,
+                license: colMeta.licensingStatus,
+                commercialAllowed: true,
+                attributionUrl: colMeta.sourceUrl,
+              },
+            });
+          }
+          return jsonResponse({
+            data: { collection: colMeta, units: colUnits },
+            meta: {
+              religion: 'hinduism',
+              collection: p2,
+              totalUnits: colUnits.length,
+              source: colMeta.sourceEdition,
+              license: colMeta.licensingStatus,
+              commercialAllowed: true,
+              attributionUrl: colMeta.sourceUrl,
+            },
+          });
+        }
+        const ch = p3 || '2';
+        const slok = p4 || '47';
         const raw = await fetchJsonWithTimeout(`https://vedicscriptures.github.io/slok/${ch}/${slok}`);
         return jsonResponse({
           data: {
