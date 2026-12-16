@@ -11,3 +11,7 @@ ALLOWED_ORIGINS = "https://religion.techie.ltd,https://religion-techie-ltd.pages
 name = "MCP_RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 60, period = 60 }
+
+[[kv_namespaces]]
+binding = "API_KEYS"
+id = "bc6d391e7d3b409693252b99f4c9e6f7"

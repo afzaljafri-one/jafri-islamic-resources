@@ -22,7 +22,7 @@ function jsonResponse(payload, status = 200, cacheSeconds = 3600, allowedOrigin 
   };
   if (allowedOrigin) {
     headers['Access-Control-Allow-Origin'] = allowedOrigin;
-    headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS';
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
     headers['Access-Control-Allow-Headers'] = 'Content-Type, X-API-Key';
   }
   return new Response(JSON.stringify(payload), { status, headers });
@@ -67,7 +67,7 @@ function buildOpenApiSpec(origin) {
 export async function handleRestApi(request, url, env = {}, allowedOrigin = null) {
   if (request.method === 'OPTIONS') {
     const optHeaders = {
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, X-API-Key',
       Vary: 'Origin',
     };
@@ -75,22 +75,63 @@ export async function handleRestApi(request, url, env = {}, allowedOrigin = null
     return new Response(null, { status: 204, headers: optHeaders });
   }
 
-  if (request.method !== 'GET') {
-    return jsonResponse({ error: 'Method not allowed; /api/v1 is read-only GET' }, 405, 0, allowedOrigin);
-  }
-
   const parts = url.pathname.replace(/^\/api\/v1\/?/, '').split('/').filter(Boolean);
   const resource = (parts[0] || '').toLowerCase();
 
-  // Enforce single-platform API key if configured (openapi.json stays readable for /docs)
+  // Self-service API Key Generation (POST /api/v1/keys) — zero owner involvement
+  if (resource === 'keys' && request.method === 'POST') {
+    let label = 'Developer App';
+    try {
+      const body = await request.json();
+      if (body?.label && typeof body.label === 'string') {
+        label = body.label.trim().slice(0, 60) || 'Developer App';
+      }
+    } catch {
+      // allow empty body
+    }
+
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    const apiKey =
+      'sl_live_' +
+      Array.from(bytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    const record = { label, createdAt: new Date().toISOString() };
+
+    if (env?.API_KEYS) {
+      await env.API_KEYS.put(`key:${apiKey}`, JSON.stringify(record));
+    }
+
+    return jsonResponse(
+      {
+        data: { apiKey, ...record },
+        meta: { usage: 'Pass via X-API-Key header or ?api_key= query parameter' },
+      },
+      201,
+      0,
+      allowedOrigin
+    );
+  }
+
+  if (request.method !== 'GET') {
+    return jsonResponse({ error: 'Method not allowed; /api/v1 is read-only GET (except POST /api/v1/keys)' }, 405, 0, allowedOrigin);
+  }
+
+  // Enforce API key if configured (openapi.json stays readable for /docs)
   if (env?.PLATFORM_API_KEY && resource !== 'openapi.json' && resource !== '') {
     const providedKey =
       request.headers.get('X-API-Key')?.trim() ||
       url.searchParams.get('api_key')?.trim() ||
       '';
-    if (providedKey !== env.PLATFORM_API_KEY) {
+    let isAuthorized = providedKey === env.PLATFORM_API_KEY;
+    if (!isAuthorized && providedKey.startsWith('sl_live_') && env?.API_KEYS) {
+      const kvVal = await env.API_KEYS.get(`key:${providedKey}`);
+      isAuthorized = Boolean(kvVal);
+    }
+    if (!isAuthorized) {
       return jsonResponse(
-        { error: 'Unauthorized: valid X-API-Key or ?api_key= required for this single-platform API' },
+        { error: 'Unauthorized: valid X-API-Key or ?api_key= required. Generate one at /docs' },
         401,
         0,
         allowedOrigin

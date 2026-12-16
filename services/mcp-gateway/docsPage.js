@@ -72,11 +72,15 @@ export function renderDocsHtml(origin) {
     <p class="lead">RESTful JSON API providing verified scripture texts, translations, Hadith, and 161 sacred audio/video recitations across 7 world traditions. Built with edge caching, rate limiting (60 req/min/IP), and mandatory attribution metadata.</p>
 
     <section class="card" id="auth">
-      <div class="ep-head"><strong>Base URL &amp; Authentication</strong><a href="/api/v1/openapi.json" style="color:var(--gold);font-size:12px">Download OpenAPI 3.1 JSON ↗</a></div>
-      <p class="desc"><strong>Base URL:</strong> <code>${base}</code><br/>Pass your developer API key via the <code>X-API-Key</code> HTTP header (recommended) or <code>?api_key=YOUR_KEY</code> query parameter. Direct unauthenticated calls return <code>HTTP 401</code>.</p>
+      <div class="ep-head"><strong>Base URL &amp; Self-Service API Key</strong><a href="/api/v1/openapi.json" style="color:var(--gold);font-size:12px">Download OpenAPI 3.1 JSON ↗</a></div>
+      <p class="desc"><strong>Base URL:</strong> <code>${base}</code><br/>Generate your own API key in 1 click below, then pass it via <code>X-API-Key: YOUR_KEY</code> or <code>?api_key=YOUR_KEY</code>.</p>
       <div class="key-bar">
-        <input id="dev-key" type="password" placeholder="Paste your API key here to enable live 'Try It' buttons below..." />
+        <input id="app-label" type="text" placeholder="Your app or project name (e.g. ZodiacBee App)" style="max-width:260px" />
+        <button type="button" class="try-btn" id="gen-key-btn" onclick="generateSelfKey()">⚡ Generate API Key</button>
+        <input id="dev-key" type="text" placeholder="Generated API key will appear here..." />
+        <button type="button" class="tab-btn" onclick="copyKey()">Copy Key</button>
       </div>
+      <p id="key-msg" class="desc" style="margin-top:8px;margin-bottom:0;color:var(--green);display:none"></p>
     </section>
 
     <section class="card" id="envelope">
@@ -195,6 +199,39 @@ export function renderDocsHtml(origin) {
       pre.textContent = decodeURIComponent(pre.dataset[lang]);
       btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
+    };
+
+    window.generateSelfKey = async () => {
+      const btn = document.getElementById('gen-key-btn');
+      const msg = document.getElementById('key-msg');
+      const label = document.getElementById('app-label').value.trim() || 'Developer App';
+      btn.disabled = true;
+      btn.textContent = 'Generating...';
+      try {
+        const res = await fetch('/api/v1/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ label })
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Failed to generate key');
+        const key = json.data.apiKey;
+        document.getElementById('dev-key').value = key;
+        msg.style.display = 'block';
+        msg.textContent = 'Key created for "' + json.data.label + '" and auto-filled! Click any "▶ Try It Live" button below.';
+      } catch (e) {
+        msg.style.display = 'block';
+        msg.style.color = '#f87171';
+        msg.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⚡ Generate API Key';
+      }
+    };
+
+    window.copyKey = () => {
+      const val = document.getElementById('dev-key').value.trim();
+      if (val) navigator.clipboard.writeText(val);
     };
 
     window.tryEndpoint = async (idx, path) => {
