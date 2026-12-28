@@ -7,6 +7,23 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#071124" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="canonical" href="https://religion.techie.ltd/" />
+    <script>
+      (function () {
+        if (window.location.hostname === 'afzaljafri-one.github.io') {
+          var base = '/jafri-islamic-resources';
+          var path = window.location.pathname;
+          var sub = path.indexOf(base) === 0 ? path.slice(base.length) : path;
+          if (!sub || sub === '/') sub = '/';
+          var params = new URLSearchParams(window.location.search);
+          var routeParam = params.get('__route');
+          var target = routeParam
+            ? 'https://religion.techie.ltd/' + routeParam.replace(/^\/+/, '')
+            : 'https://religion.techie.ltd' + sub + window.location.search + window.location.hash;
+          window.location.replace(target);
+        }
+      })();
+    </script>
     <title>Jafri Sacred Library — Religious Readings & Sacred Audio</title>
     <meta
       name="description"
