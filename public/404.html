@@ -3,12 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <title>Jafri Sacred Library — Redirecting…</title>
+    <link rel="canonical" href="https://religion.techie.ltd/" />
     <script>
       (function () {
         var base = '/jafri-islamic-resources/';
         var loc = window.location;
         var path = loc.pathname;
         var slug = path.indexOf(base) === 0 ? path.slice(base.length) : path.replace(/^\/+/, '');
+        if (loc.hostname === 'afzaljafri-one.github.io') {
+          loc.replace('https://religion.techie.ltd/' + slug + loc.search + loc.hash);
+          return;
+        }
         var target =
           base +
           '?__route=' +
